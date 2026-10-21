@@ -1,0 +1,16 @@
+# file_fire runtime configuration. Copy to config.yaml and adjust.
+# Omitted fields use these defaults; changes take effect after restart.
+port: 8080
+# Relative paths resolve against this file's directory.
+data_dir: "./data"
+# Decimal bytes: 1 GB = 1,000,000,000 bytes.
+max_file_bytes: 1000000000
+max_room_bytes: 20000000000
+member_grace_period: "60s"
+owner_offline_timeout: "30m"
+# Periodic deadline checks and cleanup retries.
+sweep_room_interval: "10s"
+empty_retention_days: 7
+# Optional native TLS; set both or neither.
+tls_cert_file: ""
+tls_key_file: ""

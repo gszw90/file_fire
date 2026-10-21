@@ -1,0 +1,112 @@
+package repo
+
+import (
+	"time"
+
+	"file_fire/internal/model"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+type RoomRepo struct{ *BaseRepo[*model.Room] }
+
+func NewRoomRepo(db *gorm.DB) *RoomRepo {
+	return &RoomRepo{
+		BaseRepo: NewBaseRepo[*model.Room](db),
+	}
+}
+
+func (r RoomRepo) rooms() *gorm.DB { return r.db.Model(&model.Room{}) }
+
+// Get returns nil when the room does not exist.
+func (r RoomRepo) Get(id string) (*model.Room, error) {
+	return first[model.Room](r.db.Where("id = ?", id))
+}
+
+func (r RoomRepo) All() ([]model.Room, error) { return all[model.Room](r.db) }
+
+func (r RoomRepo) Create(room *model.Room) error { return wrap(r.db.Create(room)) }
+
+// ListForUser returns the user's rooms that are not being destroyed, in join order.
+func (r RoomRepo) ListForUser(userID string) ([]model.UserRoom, error) {
+	return all[model.UserRoom](r.db.Table("members AS m").
+		Select("r.id AS room_id, r.owner_id, r.empty_since, (SELECT MAX(created_at) FROM messages WHERE room_id = r.id) AS last_message_at").
+		Joins("JOIN rooms AS r ON r.id = m.room_id").
+		Where("m.user_id = ? AND r.status <> ?", userID, model.RoomDestroying).
+		Order("m.joined_at"))
+}
+
+// NextSeq allocates the next message seq; inside a transaction a rollback
+// consumes nothing.
+func (r RoomRepo) NextSeq(id string) (int64, error) {
+	var room model.Room
+	tx := r.db.Model(&room).Clauses(clause.Returning{Columns: []clause.Column{{Name: "last_message_seq"}}}).
+		Where("id = ?", id).UpdateColumn("last_message_seq", gorm.Expr("last_message_seq + 1"))
+	return room.LastMessageSeq, wrap(tx)
+}
+
+// MarkOnline: userID came online, so the room is no longer empty and, if
+// userID owns it, the owner is no longer offline.
+func (r RoomRepo) MarkOnline(id, userID string) error {
+	return wrap(r.rooms().Where("id = ?", id).Updates(map[string]any{
+		"empty_since":         nil,
+		"owner_offline_since": gorm.Expr("CASE WHEN owner_id = ? THEN NULL ELSE owner_offline_since END", userID),
+	}))
+}
+
+func (r RoomRepo) SetOwnerOffline(id, ownerID string, at time.Time) error {
+	return wrap(r.rooms().Where("id = ? AND owner_id = ?", id, ownerID).Update("owner_offline_since", model.TS(at)))
+}
+
+// MarkEmpty starts the empty timer unless it is already running.
+func (r RoomRepo) MarkEmpty(id string, at time.Time) error {
+	return wrap(r.rooms().Where("id = ? AND empty_since IS NULL", id).Update("empty_since", model.TS(at)))
+}
+
+// SetOwner makes ownerID the active owner; offlineSince keeps a winner's
+// disconnect time so the owner-offline timeout still counts from it.
+func (r RoomRepo) SetOwner(id, ownerID string, offlineSince *time.Time) error {
+	var off any
+	if offlineSince != nil {
+		off = model.TS(*offlineSince)
+	}
+	return wrap(r.rooms().Where("id = ?", id).Updates(map[string]any{
+		"owner_id": ownerID, "owner_offline_since": off, "status": model.RoomActive,
+	}))
+}
+
+// RevokeOwner removes the owner and puts the room into election.
+func (r RoomRepo) RevokeOwner(id string) error {
+	return wrap(r.rooms().Where("id = ?", id).Updates(map[string]any{
+		"owner_id": nil, "owner_offline_since": nil, "status": model.RoomElecting,
+	}))
+}
+
+func (r RoomRepo) MarkDestroying(id string) error {
+	return wrap(r.rooms().Where("id = ?", id).Update("status", model.RoomDestroying))
+}
+
+func (r RoomRepo) AddUsedBytes(id string, n int64) error {
+	return wrap(r.rooms().Where("id = ?", id).Update("used_bytes", gorm.Expr("used_bytes + ?", n)))
+}
+
+func (r RoomRepo) Delete(id string) error {
+	return wrap(r.db.Where("id = ?", id).Delete(&model.Room{}))
+}
+
+// liveRooms selects rooms with someone shown online at shutdown.
+func (r RoomRepo) liveRooms() *gorm.DB {
+	return r.db.Model(&model.Room{}).Select("id").Where("empty_since IS NULL AND status <> ?", model.RoomDestroying)
+}
+
+// SetLiveOwnersOffline restarts the owner-offline timeout of live rooms (startup recovery).
+func (r RoomRepo) SetLiveOwnersOffline(at time.Time) error {
+	return wrap(r.rooms().Where("owner_id IS NOT NULL AND id IN (?)", r.liveRooms()).Update("owner_offline_since", model.TS(at)))
+}
+
+// ReconcileUsedBytes recomputes used_bytes from the attachments (startup recovery).
+func (r RoomRepo) ReconcileUsedBytes() error {
+	return wrap(r.rooms().Where("status <> ?", model.RoomDestroying).
+		Update("used_bytes", gorm.Expr("(SELECT COALESCE(SUM(size_bytes), 0) FROM attachments WHERE room_id = rooms.id)")))
+}

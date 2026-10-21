@@ -1,0 +1,49 @@
+package repo
+
+import (
+	"time"
+
+	"file_fire/internal/model"
+
+	"gorm.io/gorm"
+)
+
+type BanRepo struct{ *BaseRepo[*model.Ban] }
+
+func NewBanRepo(db *gorm.DB) *BanRepo {
+	return &BanRepo{
+		BaseRepo: NewBaseRepo[*model.Ban](db),
+	}
+}
+
+// Create bans the user and the device hash recorded on their user row.
+func (r BanRepo) Create(roomID, userID string, expires, now time.Time) error {
+	u, err := NewUserRepo(r.db).ByID(userID)
+	if err != nil {
+		return err
+	}
+	b := model.Ban{Base: model.Base{ID: model.NewID(), CreatedAt: now}, RoomID: roomID, UserID: userID, ExpiresAt: expires}
+	if u != nil {
+		b.DeviceHash = u.DeviceHash
+	}
+	return wrap(r.db.Create(&b))
+}
+
+// ActiveExpiry returns the latest unexpired ban expiry matching the user or
+// the device hash, or nil.
+func (r BanRepo) ActiveExpiry(roomID, userID, deviceHash string, now time.Time) (*time.Time, error) {
+	b, err := first[model.Ban](r.db.Where("room_id = ? AND expires_at > ? AND (user_id = ? OR (device_hash IS NOT NULL AND device_hash = ?))",
+		roomID, model.TS(now), userID, deviceHash).Order("expires_at DESC"))
+	if b == nil || err != nil {
+		return nil, err
+	}
+	return &b.ExpiresAt, nil
+}
+
+func (r BanRepo) DeleteExpired(now time.Time) error {
+	return wrap(r.db.Where("expires_at <= ?", model.TS(now)).Delete(&model.Ban{}))
+}
+
+func (r BanRepo) DeleteByRoom(roomID string) error {
+	return wrap(r.db.Where("room_id = ?", roomID).Delete(&model.Ban{}))
+}

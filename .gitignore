@@ -1,0 +1,30 @@
+.idea
+.vscode
+node_modules
+.claude
+.agents
+.specify
+.doc
+specs
+bin
+config.yaml
+.serena
+# Frontend and local build output
+web/dist/
+web/test-results/
+web/playwright-report/
+*.log
+.env*
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+*.exe
+*.test
+*.out
+vendor/
+web/acceptance-results/
+web/test-results-*/
+
+# runtime data (default data_dir)
+.data/
