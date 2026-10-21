@@ -1,10 +1,8 @@
 package handler
 
 import (
-	"errors"
-	"io"
+	"context"
 	"net/http"
-	"sync/atomic"
 	"time"
 
 	"file_fire/internal/dto"
@@ -14,36 +12,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// streamIdle is the per-read/write idle deadline for file streams; there is
-// no short total transfer timeout.
-const streamIdle = 60 * time.Second
-
-var errStopped = errors.New("transfer cancelled")
-
 type UploadHandler struct{ svc *service.UploadService }
 
 func NewUploadHandler(svc *service.UploadService) *UploadHandler { return &UploadHandler{svc: svc} }
-
-// idleReader resets the read deadline before every Read; stop makes the
-// pending and all later reads fail at once.
-type idleReader struct {
-	r       io.Reader
-	rc      *http.ResponseController
-	stopped atomic.Bool
-}
-
-func (b *idleReader) Read(p []byte) (int, error) {
-	if b.stopped.Load() {
-		return 0, errStopped
-	}
-	b.rc.SetReadDeadline(time.Now().Add(streamIdle))
-	return b.r.Read(p)
-}
-
-func (b *idleReader) stop() {
-	b.stopped.Store(true)
-	b.rc.SetReadDeadline(time.Now())
-}
 
 func (h *UploadHandler) CreateBatch(c *gin.Context) {
 	var req dto.CreateBatchRequest
@@ -89,8 +60,18 @@ func (h *UploadHandler) PutItem(c *gin.Context) {
 	if !bindRequest(c, &req, false) {
 		return
 	}
+	up, done, err := h.svc.BeginItem(middleware.UserOf(c).UserID, req.RoomID, req.BatchID, req.UploadID, c.Request.ContentLength)
+	if err == nil && done != nil {
+		ok(c, done)
+		return
+	}
+	var item dto.UploadItem
 	body := &idleReader{r: c.Request.Body, rc: http.NewResponseController(c.Writer)}
-	item, err := h.svc.PutItem(middleware.UserOf(c).UserID, req.RoomID, req.BatchID, req.UploadID, body, c.Request.ContentLength, body.stop)
+	if err == nil {
+		stopWatch := context.AfterFunc(up.Ctx, body.stop)
+		item, err = h.svc.ReceiveItem(up, body)
+		stopWatch()
+	}
 	if err != nil {
 		// The body may be partly unread; closing avoids draining it before replying.
 		c.Header("Connection", "close")

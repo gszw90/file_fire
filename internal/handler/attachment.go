@@ -1,10 +1,9 @@
 package handler
 
 import (
+	"context"
 	"mime"
 	"net/http"
-	"sync/atomic"
-	"time"
 
 	"file_fire/internal/dto"
 	"file_fire/internal/middleware"
@@ -17,29 +16,6 @@ type AttachmentHandler struct{ svc *service.AttachmentService }
 
 func NewAttachmentHandler(svc *service.AttachmentService) *AttachmentHandler {
 	return &AttachmentHandler{svc: svc}
-}
-
-// idleWriter resets the write deadline before every Write so a stalled
-// client cannot pin a download forever; stop aborts it.
-type idleWriter struct {
-	http.ResponseWriter
-	rc      *http.ResponseController
-	stopped atomic.Bool
-}
-
-func (w *idleWriter) Write(p []byte) (int, error) {
-	if w.stopped.Load() {
-		return 0, errStopped
-	}
-	w.rc.SetWriteDeadline(time.Now().Add(streamIdle))
-	return w.ResponseWriter.Write(p)
-}
-
-func (w *idleWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
-
-func (w *idleWriter) stop() {
-	w.stopped.Store(true)
-	w.rc.SetWriteDeadline(time.Now())
 }
 
 // Download always serves the file as an attachment.
@@ -55,12 +31,13 @@ func (h *AttachmentHandler) serve(c *gin.Context, preview bool) {
 		return
 	}
 	w := &idleWriter{ResponseWriter: c.Writer, rc: http.NewResponseController(c.Writer)}
-	d, err := h.svc.OpenAttachment(middleware.UserOf(c).UserID, req.RoomID, req.AttachmentID, preview, w.stop)
+	d, err := h.svc.OpenAttachment(middleware.UserOf(c).UserID, req.RoomID, req.AttachmentID, preview)
 	if err != nil {
 		fail(c, err)
 		return
 	}
 	defer d.Close()
+	defer context.AfterFunc(d.Ctx, w.stop)()
 	hd := w.Header()
 	hd.Set("X-Content-Type-Options", "nosniff")
 	hd.Set("Content-Security-Policy", "default-src 'none'; sandbox")

@@ -31,7 +31,7 @@ type Room struct {
 
 type transfer struct {
 	userID string
-	cancel func()
+	cancel context.CancelFunc
 }
 
 // room returns the unique runtime for id, creating it on first use.
@@ -210,14 +210,16 @@ func (h *Hub) OnlineCount(roomID string) (int, error) {
 	return n, err
 }
 
-// AddTransfer registers an open download (rt.mu held, inside WithMember) so
-// leave, kick and destroy can stop it via cancel. remove unregisters it.
-func (rt *Room) AddTransfer(userID string, cancel func()) (remove func()) {
+// AddTransfer registers an open download (rt.mu held, inside WithMember).
+// ctx is done when leave, kick or destroy stops it; remove unregisters it.
+func (rt *Room) AddTransfer(userID string) (ctx context.Context, remove func()) {
+	ctx, cancel := context.WithCancel(context.Background())
 	t := &transfer{userID: userID, cancel: cancel}
 	rt.transfers[t] = struct{}{}
-	return func() {
+	return ctx, func() {
 		rt.mu.Lock()
 		delete(rt.transfers, t)
 		rt.mu.Unlock()
+		cancel()
 	}
 }

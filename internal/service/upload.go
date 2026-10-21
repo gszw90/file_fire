@@ -88,19 +88,20 @@ func (s *UploadService) CompleteBatch(userID, roomID, batchID string) error {
 	return s.hub.CompleteBatch(userID, roomID, batchID)
 }
 
-// PutItem streams one attachment of the batch. The declared size is reserved
-// first; the body is written to a temp file outside the room lock, synced and
-// renamed into place, and only then — after re-checking the batch, the
-// connection and membership — the attachment and its message are committed.
-// declared is the Content-Length or -1; interrupt unblocks a pending body read.
-func (s *UploadService) PutItem(userID, roomID, batchID, uploadID string, body io.Reader, declared int64, interrupt func()) (dto.UploadItem, error) {
-	up, done, err := s.hub.BeginItem(userID, roomID, batchID, uploadID, declared, interrupt)
-	if err != nil {
-		return dto.UploadItem{}, err
-	}
-	if done != nil {
-		return *done, nil
-	}
+// BeginItem checks the item may stream now and reserves its declared size.
+// done is set instead of up when the item already succeeded. declared is the
+// Content-Length or -1. up.Ctx is done when the upload is canceled; the caller
+// must then unblock the body read. ReceiveItem must follow a non-nil up.
+func (s *UploadService) BeginItem(userID, roomID, batchID, uploadID string, declared int64) (up *websocket.ItemUpload, done *dto.UploadItem, err error) {
+	return s.hub.BeginItem(userID, roomID, batchID, uploadID, declared)
+}
+
+// ReceiveItem streams the body of an item started by BeginItem. The body is
+// written to a temp file outside the room lock, synced and renamed into place,
+// and only then — after re-checking the batch, the connection and membership —
+// the attachment and its message are committed.
+func (s *UploadService) ReceiveItem(up *websocket.ItemUpload, body io.Reader) (dto.UploadItem, error) {
+	userID, roomID := up.UserID, up.RoomID
 	attID := model.NewID()
 	media, previewable, ferr := s.receiveFile(roomID, attID, body, up.Size)
 	if ferr == nil && s.afterPublishRename != nil {

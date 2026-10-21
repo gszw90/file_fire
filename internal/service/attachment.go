@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"os"
 	"time"
 
@@ -20,8 +21,11 @@ func NewAttachmentService(hub *websocket.Hub, attachments *repo.AttachmentRepo, 
 	return &AttachmentService{hub: hub, attachments: attachments, files: files}
 }
 
-// Download is an authorised open attachment. Close must be called.
+// Download is an authorised open attachment. Close must be called. Ctx is
+// done when leave, kick or destroy stops the download; the caller must then
+// abort the response write.
 type Download struct {
+	Ctx       context.Context
 	File      *os.File
 	Name      string
 	MediaType string
@@ -30,8 +34,8 @@ type Download struct {
 }
 
 // OpenAttachment authorises a download/preview and registers it so leave,
-// kick and destroy can stop it. abort unblocks a pending response write.
-func (s *AttachmentService) OpenAttachment(userID, roomID, attID string, preview bool, abort func()) (*Download, error) {
+// kick and destroy can stop it.
+func (s *AttachmentService) OpenAttachment(userID, roomID, attID string, preview bool) (*Download, error) {
 	var d *Download
 	err := s.hub.WithMember(roomID, userID, func(rt *websocket.Room) error {
 		a, err := s.attachments.Get(roomID, attID)
@@ -45,13 +49,9 @@ func (s *AttachmentService) OpenAttachment(userID, roomID, attID string, preview
 		if err != nil {
 			return apperr.Err(apperr.ApiErrCodeStorageUnavailable, "附件暂时不可读")
 		}
-		remove := rt.AddTransfer(userID, func() {
-			f.Close()
-			if abort != nil {
-				go abort()
-			}
-		})
-		d = &Download{File: f, Name: a.OriginalName, MediaType: a.MediaType, ModTime: a.CreatedAt, Close: func() {
+		ctx, remove := rt.AddTransfer(userID)
+		context.AfterFunc(ctx, func() { f.Close() })
+		d = &Download{Ctx: ctx, File: f, Name: a.OriginalName, MediaType: a.MediaType, ModTime: a.CreatedAt, Close: func() {
 			remove()
 			f.Close()
 		}}

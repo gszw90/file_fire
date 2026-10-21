@@ -1,6 +1,7 @@
 package websocket
 
 import (
+	"context"
 	"time"
 
 	"file_fire/internal/dto"
@@ -27,11 +28,11 @@ type item struct {
 // attempt is one running stream. Only the attempt that reserved capacity may
 // release it, so a stale stream can never free a newer batch's resources.
 type attempt struct {
-	size      int64
-	reserved  bool
-	canceled  bool
-	cause     *apperr.APIError
-	interrupt func() // unblocks the request body read
+	size     int64
+	reserved bool
+	canceled bool
+	cause    *apperr.APIError
+	cancel   context.CancelFunc // signals the handler to stop the body read
 }
 
 func (a *attempt) release(rt *Room) {
@@ -47,9 +48,7 @@ func (a *attempt) abort(rt *Room, cause *apperr.APIError) {
 	}
 	a.canceled, a.cause = true, cause
 	a.release(rt)
-	if a.interrupt != nil {
-		go a.interrupt()
-	}
+	a.cancel()
 }
 
 func (b *batch) wire() dto.UploadBatch {
@@ -188,22 +187,25 @@ func (h *Hub) CompleteBatch(userID, roomID, batchID string) error {
 
 // ItemUpload is one item stream started by BeginItem; Finish must be called.
 type ItemUpload struct {
-	h      *Hub
-	rt     *Room
-	b      *batch
-	it     *item
-	a      *attempt
-	userID string
+	h  *Hub
+	rt *Room
+	b  *batch
+	it *item
+	a  *attempt
 
+	// Ctx is done when the upload is canceled (leave, kick, destroy, batch
+	// cancel); the caller must then stop reading the body.
+	Ctx context.Context
+
+	UserID, RoomID                      string
 	Name, ClientMessageID, SubmissionID string
 	Size                                int64
 }
 
 // BeginItem checks that the item may stream now (order, connection,
 // capacity) and reserves its declared size. done is set instead of u when the
-// item already succeeded. declared is the Content-Length or -1; interrupt
-// unblocks a pending body read when the upload is canceled.
-func (h *Hub) BeginItem(userID, roomID, batchID, uploadID string, declared int64, interrupt func()) (u *ItemUpload, done *dto.UploadItem, err error) {
+// item already succeeded. declared is the Content-Length or -1.
+func (h *Hub) BeginItem(userID, roomID, batchID, uploadID string, declared int64) (u *ItemUpload, done *dto.UploadItem, err error) {
 	rt := h.room(roomID)
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
@@ -242,8 +244,10 @@ func (h *Hub) BeginItem(userID, roomID, batchID, uploadID string, declared int64
 	if err != nil || r == nil {
 		return nil, nil, apperr.Err(apperr.ApiErrCodeStorageUnavailable, "存储暂时不可用")
 	}
-	a := &attempt{size: it.SizeBytes, interrupt: interrupt}
+	ctx, cancel := context.WithCancel(context.Background())
+	a := &attempt{size: it.SizeBytes, cancel: cancel}
 	fail := func(e *apperr.APIError) (*ItemUpload, *dto.UploadItem, error) {
+		cancel()
 		it.started = true
 		it.Status, it.Error, it.Message = dto.ItemFailed, e, nil
 		return nil, nil, e
@@ -257,7 +261,7 @@ func (h *Hub) BeginItem(userID, roomID, batchID, uploadID string, declared int64
 	it.started, it.att = true, a
 	it.Status, it.Error = dto.ItemUploading, nil
 	rt.writers.Add(1)
-	return &ItemUpload{h: h, rt: rt, b: b, it: it, a: a, userID: userID,
+	return &ItemUpload{h: h, rt: rt, b: b, it: it, a: a, UserID: userID, RoomID: roomID, Ctx: ctx,
 		Name: it.Name, ClientMessageID: it.ClientMessageID, SubmissionID: b.submissionID, Size: it.SizeBytes}, nil, nil
 }
 
@@ -290,7 +294,7 @@ func (u *ItemUpload) Finish(ferr *apperr.APIError, path string, commit func() (m
 		h.Discard(path)
 		return finish(apperr.Err(apperr.ApiErrCodeInvalidConnection, "上传已取消"))
 	}
-	if _, err := h.requireMember(rt, u.userID); err != nil {
+	if _, err := h.requireMember(rt, u.UserID); err != nil {
 		h.Discard(path)
 		return finish(apperr.AsAPIError(err))
 	}

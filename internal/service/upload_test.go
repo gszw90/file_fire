@@ -246,3 +246,31 @@ func TestUploadStaleAttempt(t *testing.T) {
 		t.Fatalf("temp files left: %d", len(tmp))
 	}
 }
+
+// TestUploadInterruptedOnDisconnect: canceling the batch must unblock a body
+// read that is stalled waiting for the client.
+func TestUploadInterruptedOnDisconnect(t *testing.T) {
+	u := setupUpload(t, nil)
+	b, _, _ := u.a.CreateBatch(u.room, u.pa1.ConnID, "s1", item("slow", "slow.bin", 100))
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	done := make(chan *apperr.APIError, 1)
+	go func() {
+		_, _, err := u.a.PutItem(u.room, b.BatchID, b.Items[0].UploadID, pr, 100)
+		done <- err
+	}()
+	pw.Write(bytes.Repeat([]byte("x"), 50))
+	testsrv.Eventually(t, func() bool {
+		bt, _, _ := decodeBatch(u.a, u.room, b.BatchID)
+		return len(bt.Items) == 1 && bt.Items[0].Status == dto.ItemUploading
+	}, "uploading")
+	u.pa1.Close()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("interrupted upload must not succeed")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("stalled body read was not interrupted")
+	}
+}
