@@ -32,9 +32,13 @@ func (h *IdentityHandler) Ensure(c *gin.Context) {
 	}
 	if newCred != "" {
 		http.SetCookie(c.Writer, &http.Cookie{
-			Name: middleware.CookieName, Value: newCred, Path: "/",
-			MaxAge: int((365 * 24 * time.Hour).Seconds()), HttpOnly: true,
-			SameSite: http.SameSiteLaxMode, Secure: h.cfg.SecureCookies(),
+			Name:     middleware.CookieName,
+			Value:    newCred,
+			Path:     "/",
+			MaxAge:   int((365 * 24 * time.Hour).Seconds()),
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			Secure:   h.cfg.SecureCookies(),
 		})
 	}
 	ok(c, u)

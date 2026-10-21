@@ -55,7 +55,14 @@ func (s *IdentityService) EnsureIdentity(credential string) (u dto.User, newCred
 		return dto.User{}, "", err
 	}
 	newCredential = model.NewSecret()
-	m := model.User{Base: model.Base{ID: model.NewID(), CreatedAt: s.hub.Now()}, CredentialHash: model.HashSecret(newCredential), Nickname: randomNickname()}
+	m := model.User{
+		Base: model.Base{
+			ID:        model.NewID(),
+			CreatedAt: s.hub.Now(),
+		},
+		CredentialHash: model.HashSecret(newCredential),
+		Nickname:       randomNickname(),
+	}
 	if err := s.users.Create(&m); err != nil {
 		return dto.User{}, "", err
 	}

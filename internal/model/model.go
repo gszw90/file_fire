@@ -25,14 +25,14 @@ type Base struct {
 // NewID returns 128 random bits, base64url without padding.
 func NewID() string {
 	b := make([]byte, 16)
-	rand.Read(b)
+	_, _ = rand.Read(b)
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 // NewSecret returns 256 random bits, base64url without padding.
 func NewSecret() string {
 	b := make([]byte, 32)
-	rand.Read(b)
+	_, _ = rand.Read(b)
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
@@ -43,4 +43,9 @@ func HashSecret(secret string) string {
 }
 
 // NullTime wraps t as a set sql.NullTime.
-func NullTime(t time.Time) sql.NullTime { return sql.NullTime{Time: t, Valid: true} }
+func NullTime(t time.Time) sql.NullTime {
+	return sql.NullTime{
+		Time:  t,
+		Valid: true,
+	}
+}
