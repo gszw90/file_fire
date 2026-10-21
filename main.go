@@ -40,12 +40,12 @@ func run() error {
 		return err
 	}
 	// Exclusive data dir → migrations → recovery; only then listen.
-	a, cleanup, err := gen.NewApp(cfg, websocket.Options{}, frontendFS())
+	app, cleanup, err := gen.NewApp(cfg, websocket.Options{}, frontendFS())
 	if err != nil {
 		return err
 	}
 	defer cleanup()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return a.Run(ctx)
+	return app.Run(ctx)
 }
