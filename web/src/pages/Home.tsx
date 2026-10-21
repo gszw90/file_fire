@@ -5,6 +5,9 @@ import { asError } from "../api";
 import { useToast } from "../components/Toast";
 import Icon, { HomeArt, RoomToken } from "../components/Icon";
 import type { Me } from "../types";
+// Rooms show their owner-chosen name; unnamed rooms fall back to the id.
+export const roomTitle = (room: { room_id: string; name?: string }) =>
+  room.name || `#${room.room_id.slice(0, 8)}`;
 export function RoomList({
   current,
   onPick,
@@ -33,10 +36,11 @@ export function RoomList({
             navigate(`/r/${room.room_id}`);
           }}
         >
-          <RoomToken roomId={room.room_id} />
+          <RoomToken roomId={room.room_id} name={room.name} />
           <span className="room-link-text">
-            <strong>#{room.room_id.slice(0, 8)}</strong>
+            <strong>{roomTitle(room)}</strong>
             <small>
+              {room.name && `#${room.room_id.slice(0, 8)}，`}
               {room.online_count} 人在线
               {room.owner_id === state.me?.user_id ? "，我是所有者" : ""}
             </small>

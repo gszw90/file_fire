@@ -20,6 +20,7 @@ export async function mockContract(page: Page) {
   const batches = new Map<string, UploadBatch>();
   const snapshot: RoomSnapshot = {
     room_id: "room-12345678",
+    name: "",
     status: "active",
     owner_id: "self",
     owner_online: true,
@@ -87,6 +88,7 @@ export async function mockContract(page: Page) {
             ? [
                 {
                   room_id: snapshot.room_id,
+                  name: snapshot.name,
                   owner_id: snapshot.owner_id,
                   online_count: 2,
                   last_message_at: null,
@@ -284,6 +286,12 @@ export async function mockContract(page: Page) {
           member = false;
           ack();
           emit("room.destroyed", { reason: "dissolved" });
+          break;
+        case "room.rename":
+          snapshot.name = String(c.payload.name).trim();
+          ack();
+          snap();
+          emit("rooms.changed", {}, undefined);
           break;
         case "owner.transfer":
           error(ErrorCode.Forbidden);

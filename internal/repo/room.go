@@ -32,10 +32,14 @@ func (r RoomRepo) Create(room *model.Room) error { return wrap(r.db.Create(room)
 // ListForUser returns the user's rooms that are not being destroyed, in join order.
 func (r RoomRepo) ListForUser(userID string) ([]model.UserRoom, error) {
 	return all[model.UserRoom](r.db.Table("members AS m").
-		Select("r.id AS room_id, r.owner_id, r.empty_since, (SELECT MAX(created_at) FROM messages WHERE room_id = r.id) AS last_message_at").
+		Select("r.id AS room_id, r.name, r.owner_id, r.empty_since, (SELECT MAX(created_at) FROM messages WHERE room_id = r.id) AS last_message_at").
 		Joins("JOIN rooms AS r ON r.id = m.room_id").
 		Where("m.user_id = ? AND r.status <> ?", userID, model.RoomDestroying).
 		Order("m.joined_at"))
+}
+
+func (r RoomRepo) SetName(id, name string) error {
+	return wrap(r.rooms().Where("id = ?", id).Update("name", name))
 }
 
 // NextSeq allocates the next message seq; inside a transaction a rollback

@@ -28,6 +28,7 @@ const (
 	CmdRoomResume       = "room.resume"
 	CmdRoomLeave        = "room.leave"
 	CmdRoomDissolve     = "room.dissolve"
+	CmdRoomRename       = "room.rename"
 	CmdMessageSend      = "message.send"
 	CmdUserRename       = "user.rename"
 	CmdMemberKick       = "member.kick"
@@ -67,6 +68,10 @@ type SendTextPayload struct {
 
 type RenamePayload struct {
 	Nickname string `json:"nickname"`
+}
+
+type RoomRenamePayload struct {
+	Name string `json:"name"`
 }
 
 // UserPayload names a target member (kick, transfer).

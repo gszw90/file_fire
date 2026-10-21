@@ -3,6 +3,7 @@ import { initialState, reducer, needsGapFill } from "../src/reducer";
 import type { AppState, ChatMessage, RoomSnapshot } from "../src/types";
 export const snapshot: RoomSnapshot = {
   room_id: "r",
+  name: "",
   status: "active",
   owner_id: "a",
   owner_online: true,
@@ -112,7 +113,13 @@ describe("room state", () => {
     s = reducer(s, {
       type: "rooms.set",
       rooms: [
-        { room_id: "r", owner_id: "a", online_count: 1, last_message_at: null },
+        {
+          room_id: "r",
+          name: "",
+          owner_id: "a",
+          online_count: 1,
+          last_message_at: null,
+        },
       ],
     });
     expect(s.rooms).toEqual([]);

@@ -11,6 +11,7 @@ const (
 
 type Room struct {
 	Base
+	Name              string       // "" while unnamed
 	OwnerID           string       `gorm:"serializer:nullstr"` // "" while there is no owner
 	OwnerOfflineSince sql.NullTime `gorm:"serializer:isotime"`
 	Status            string
@@ -22,6 +23,7 @@ type Room struct {
 // UserRoom is one room in a user's room list.
 type UserRoom struct {
 	RoomID        string
+	Name          string
 	OwnerID       string       `gorm:"serializer:nullstr"`
 	EmptySince    sql.NullTime `gorm:"serializer:isotime"`
 	LastMessageAt sql.NullTime `gorm:"serializer:isotime"`

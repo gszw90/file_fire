@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { navigate } from "../App";
 import { useStore } from "../store";
 import { asError } from "../api";
-import { RoomList } from "./Home";
+import { RoomList, roomTitle } from "./Home";
 import { useToast } from "../components/Toast";
 import InviteDialog from "../components/InviteDialog";
 import ConfirmDialog from "../components/ConfirmDialog";
@@ -59,7 +59,8 @@ export default function Room({
     [showInvite, setShowInvite] = useState(false),
     [confirm, setConfirm] = useState<"leave" | "dissolve" | null>(null),
     [sidebar, setSidebar] = useState(false),
-    [highlight, setHighlight] = useState<number | null>(null);
+    [highlight, setHighlight] = useState<number | null>(null),
+    [rename, setRename] = useState<string | null>(null);
   const attempted = useRef("");
   const owner = useRef<string | null | undefined>(undefined);
   const flash = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -148,6 +149,14 @@ export default function Room({
     snapshot?.owner_id === state.me?.user_id &&
     snapshot?.status === "active" &&
     snapshot.owner_online;
+  async function saveName() {
+    try {
+      await command("room.rename", roomId, { name: rename ?? "" });
+      setRename(null);
+    } catch (e) {
+      toast.show(asError(e).message);
+    }
+  }
   const ownerName = snapshot?.members.find(
     (m) => m.user_id === snapshot.owner_id,
   )?.nickname;
@@ -168,7 +177,9 @@ export default function Room({
         />
       )}
       <section className="chat">
-        <header className="room-header">
+        <header
+          className={rename === null ? "room-header" : "room-header renaming"}
+        >
           <button
             className="icon-button mobile-only"
             aria-expanded={sidebar}
@@ -177,9 +188,48 @@ export default function Room({
             <Icon name="menu" />
             <span className="label">会话</span>
           </button>
-          <RoomToken roomId={roomId} />
+          <RoomToken roomId={roomId} name={snapshot?.name} />
           <div className="room-heading">
-            <h1>#{roomId.slice(0, 8)}</h1>
+            {rename === null ? (
+              <div className="room-title">
+                <h1>{roomTitle({ room_id: roomId, name: snapshot?.name })}</h1>
+                {snapshot?.name && (
+                  <span className="room-id">#{roomId.slice(0, 8)}</span>
+                )}
+                {management && (
+                  <button
+                    className="icon-button rename"
+                    aria-label="重命名会话"
+                    title="重命名会话"
+                    onClick={() => setRename(snapshot?.name ?? "")}
+                  >
+                    <Icon name="edit" />
+                  </button>
+                )}
+              </div>
+            ) : (
+              <form
+                className="room-rename"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void saveName();
+                }}
+              >
+                <input
+                  aria-label="会话名称"
+                  placeholder="给会话起个名字，留空则显示编号"
+                  value={rename}
+                  maxLength={40}
+                  autoFocus
+                  onChange={(e) => setRename(e.target.value)}
+                  onKeyDown={(e) => e.key === "Escape" && setRename(null)}
+                />
+                <button className="primary">保存</button>
+                <button type="button" onClick={() => setRename(null)}>
+                  取消
+                </button>
+              </form>
+            )}
             {snapshot && (
               <p>
                 <span className="online-dot" aria-hidden="true" />

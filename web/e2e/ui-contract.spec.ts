@@ -431,3 +431,21 @@ test("contract UI: LAN HTTP without randomUUID supports commands and attachments
  expect(ids.length).toBeGreaterThan(3);
  expect(new Set(ids).size).toBe(ids.length);
 });
+test("contract UI: owner names the room, id stays visible", async ({
+  page,
+}) => {
+  await mockContract(page);
+  await room(page);
+  await expect(page.locator(".room-heading h1")).toHaveText("#room-123");
+  await page.getByRole("button", { name: "重命名会话" }).click();
+  const input = page.getByLabel("会话名称");
+  await input.fill("设计稿交接");
+  await input.press("Enter");
+  await expect(page.locator(".room-heading h1")).toHaveText("设计稿交接");
+  await expect(page.locator(".room-id")).toHaveText("#room-123");
+  await expect(page.locator(".room-link").first()).toContainText("设计稿交接");
+  await expect(page.locator(".room-link").first()).toContainText("#room-123");
+  await page.getByRole("button", { name: "重命名会话" }).click();
+  await page.getByLabel("会话名称").press("Escape");
+  await expect(page.locator(".room-heading h1")).toHaveText("设计稿交接");
+});

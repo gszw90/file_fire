@@ -186,3 +186,40 @@ func TestDissolve(t *testing.T) {
 		t.Fatal("identities must survive room destruction")
 	}
 }
+
+func TestRenameRoom(t *testing.T) {
+	e := testsrv.Start(t, nil)
+	a, b := e.NewClient(), e.NewClient()
+	pa := a.Dial()
+	room, inv := pa.CreateRoom()
+	pb := b.Dial()
+	pb.Join(room, inv, "ua-b")
+
+	if _, err := pb.Cmd("room.rename", room, map[string]any{"name": "x"}); err == nil || err.Code != apperr.ApiErrCodeForbidden {
+		t.Fatalf("member rename: %v", err)
+	}
+	long := string(bytes.Repeat([]byte("名"), 41))
+	if _, err := pa.Cmd("room.rename", room, map[string]any{"name": long}); err == nil || err.Code != apperr.ApiErrCodeInvalidRequest {
+		t.Fatalf("41-rune name: %v", err)
+	}
+	mark := pb.Mark()
+	pa.MustCmd("room.rename", room, map[string]any{"name": "  设计稿  "})
+	pb.WaitAfter(mark, "room.snapshot", room)
+	if s := pb.Snapshot(room); s.Name != "设计稿" {
+		t.Fatalf("snapshot name %q", s.Name)
+	}
+	var list struct {
+		Rooms []struct {
+			RoomID string `json:"room_id"`
+			Name   string `json:"name"`
+		} `json:"rooms"`
+	}
+	if code := b.Do("GET", "/api/room", nil, &list); code != 0 || len(list.Rooms) != 1 || list.Rooms[0].Name != "设计稿" {
+		t.Fatalf("room list: %d %+v", code, list)
+	}
+	// Blank clears the name.
+	pa.MustCmd("room.rename", room, map[string]any{"name": " "})
+	if code := b.Do("GET", "/api/room", nil, &list); code != 0 || list.Rooms[0].Name != "" {
+		t.Fatalf("cleared: %+v", list)
+	}
+}

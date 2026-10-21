@@ -39,7 +39,7 @@ func TestStoreMigrationsAndCommonColumns(t *testing.T) {
 	db, _ := g.DB()
 	var v int
 	db.QueryRow("PRAGMA user_version").Scan(&v)
-	if v != 3 {
+	if v != 4 {
 		t.Fatalf("user_version %d", v)
 	}
 	tables := column(t, db, `SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`)

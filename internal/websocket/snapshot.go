@@ -26,7 +26,7 @@ func (h *Hub) buildSnapshot(rt *Room) (*dto.RoomSnapshot, error) {
 		return nil, err
 	}
 	snap := &dto.RoomSnapshot{
-		RoomID: rt.id, Status: r.Status, OwnerID: dto.Ptr(r.OwnerID),
+		RoomID: rt.id, Name: r.Name, Status: r.Status, OwnerID: dto.Ptr(r.OwnerID),
 		OwnerOnline:    r.OwnerID != "" && rt.actualOnline(r.OwnerID),
 		LastMessageSeq: r.LastMessageSeq, UsedBytes: r.UsedBytes,
 		MaxFileBytes: h.cfg.MaxFileBytes, MaxRoomBytes: h.cfg.MaxRoomBytes,

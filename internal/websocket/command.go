@@ -62,6 +62,13 @@ var commands = map[string]struct {
 		}
 		return h.Rename(cmd, v.Nickname)
 	}},
+	CmdRoomRename: {true, func(h *Hub, cmd Cmd, room string, p json.RawMessage) error {
+		var v RoomRenamePayload
+		if err := decode(p, &v); err != nil {
+			return invalid()
+		}
+		return h.RenameRoom(cmd, room, v.Name)
+	}},
 	CmdMemberKick: {true, func(h *Hub, cmd Cmd, room string, p json.RawMessage) error {
 		var v UserPayload
 		if err := decode(p, &v); err != nil || v.UserID == "" {
@@ -403,6 +410,32 @@ func (h *Hub) Rename(cmd Cmd, nickname string) error {
 		rt.mu.Lock()
 		h.broadcastSnapshot(rt)
 		rt.mu.Unlock()
+	}
+	return nil
+}
+
+const maxRoomNameRunes = 40
+
+// RenameRoom sets the owner-chosen room name; blank clears it so clients
+// fall back to the id. Every member's room list refreshes.
+func (h *Hub) RenameRoom(cmd Cmd, roomID, name string) error {
+	name = strings.TrimSpace(name)
+	if !utf8.ValidString(name) || utf8.RuneCountInString(name) > maxRoomNameRunes {
+		return apperr.ErrInvalid("会话名称最多 40 个字符")
+	}
+	rt := h.room(roomID)
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if _, err := h.requireOwner(rt, cmd.Conn.UserID); err != nil {
+		return err
+	}
+	if err := h.repo.Room.SetName(roomID, name); err != nil {
+		return err
+	}
+	h.ack(cmd, roomID, struct{}{})
+	h.broadcastSnapshot(rt)
+	if members, err := h.repo.Member.UserIDs(roomID); err == nil {
+		h.roomsChanged(members...)
 	}
 	return nil
 }

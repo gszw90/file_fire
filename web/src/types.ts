@@ -51,6 +51,7 @@ export interface ElectionState {
 }
 export interface RoomSnapshot {
   room_id: ID;
+  name: string;
   status: "active" | "electing";
   owner_id: ID | null;
   owner_online: boolean;
@@ -79,6 +80,7 @@ export interface UploadBatch {
 }
 export interface RoomSummary {
   room_id: ID;
+  name: string;
   owner_id: ID | null;
   online_count: number;
   last_message_at: Instant | null;

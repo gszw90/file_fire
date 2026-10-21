@@ -65,6 +65,7 @@ type ElectionState struct {
 
 type RoomSnapshot struct {
 	RoomID           string         `json:"room_id"`
+	Name             string         `json:"name"`
 	Status           string         `json:"status"`
 	OwnerID          *string        `json:"owner_id"`
 	OwnerOnline      bool           `json:"owner_online"`
@@ -96,6 +97,7 @@ type UploadItem struct {
 
 type RoomSummary struct {
 	RoomID        string     `json:"room_id"`
+	Name          string     `json:"name"`
 	OwnerID       *string    `json:"owner_id"`
 	OnlineCount   int        `json:"online_count"`
 	LastMessageAt *time.Time `json:"last_message_at"`

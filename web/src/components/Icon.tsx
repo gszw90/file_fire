@@ -13,6 +13,7 @@ const paths = {
   exit: "M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10",
   file: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Zm0 0v5h5",
   chevron: "m9 6 6 6-6 6",
+  edit: "M4 20h4L19 9l-4-4L4 16v4Zm9-13 4 4",
 };
 export type IconName = keyof typeof paths;
 export default function Icon({ name }: { name: IconName }) {
@@ -74,7 +75,13 @@ export function EmptyArt() {
   );
 }
 // Stable soft hue per room, so rooms are recognisable without reading ids.
-export function RoomToken({ roomId }: { roomId: string }) {
+export function RoomToken({
+  roomId,
+  name,
+}: {
+  roomId: string;
+  name?: string;
+}) {
   let hash = 0;
   for (const c of roomId) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
   return (
@@ -83,7 +90,7 @@ export function RoomToken({ roomId }: { roomId: string }) {
       style={{ "--hue": hash % 360 } as CSSProperties}
       aria-hidden="true"
     >
-      {roomId.slice(0, 2).toUpperCase()}
+      {name ? [...name][0] : roomId.slice(0, 2).toUpperCase()}
     </span>
   );
 }

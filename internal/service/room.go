@@ -29,7 +29,7 @@ func (s *RoomService) ListRooms(userID string) ([]dto.RoomSummary, error) {
 		if s.hub.Expired(r.EmptySince) {
 			continue
 		}
-		sum := dto.RoomSummary{RoomID: r.RoomID, OwnerID: dto.Ptr(r.OwnerID), LastMessageAt: dto.TimePtr(r.LastMessageAt)}
+		sum := dto.RoomSummary{RoomID: r.RoomID, Name: r.Name, OwnerID: dto.Ptr(r.OwnerID), LastMessageAt: dto.TimePtr(r.LastMessageAt)}
 		if sum.OnlineCount, err = s.hub.OnlineCount(r.RoomID); err != nil {
 			return nil, err
 		}
