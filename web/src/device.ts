@@ -1,17 +1,19 @@
-import type { DeviceTraits } from "./types";
-export function collectDeviceTraits(): DeviceTraits {
-  return {
-    user_agent: navigator.userAgent,
-    language: navigator.language,
-    languages: [...navigator.languages],
-    time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    screen: {
-      width: screen.width,
-      height: screen.height,
-      color_depth: screen.colorDepth,
-    },
-    device_pixel_ratio: devicePixelRatio,
-    hardware_concurrency: navigator.hardwareConcurrency ?? null,
-    platform: navigator.platform ?? null,
-  };
+import { randomId } from "./id";
+
+const deviceIdKey = "file-fire-device-id";
+
+// deviceId is a random UUID per browser profile, kept in localStorage so it
+// survives reloads and browser upgrades. Without storage it lasts only this page.
+let fallbackId: string | undefined;
+export function deviceId(): string {
+  try {
+    let id = localStorage.getItem(deviceIdKey);
+    if (!id) {
+      id = randomId();
+      localStorage.setItem(deviceIdKey, id);
+    }
+    return id;
+  } catch {
+    return (fallbackId ??= randomId());
+  }
 }

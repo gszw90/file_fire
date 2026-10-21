@@ -40,7 +40,7 @@ var commands = map[string]struct {
 		if err := decode(p, &v); err != nil || v.InviteSecret == "" {
 			return invalid()
 		}
-		return h.Join(cmd, room, v.InviteSecret, v.Device)
+		return h.Join(cmd, room, v.InviteSecret, v.DeviceID)
 	}},
 	CmdRoomResume: {true, func(h *Hub, cmd Cmd, room string, _ json.RawMessage) error {
 		return h.Resume(cmd, room)
@@ -243,9 +243,9 @@ func inviteUsed() error {
 // the member happen in one transaction under the room lock, so concurrent
 // use of one link admits exactly one new member. Existing members only
 // resume and consume nothing; failed joins consume nothing.
-func (h *Hub) Join(cmd Cmd, roomID, secret string, device *dto.DeviceTraits) error {
+func (h *Hub) Join(cmd Cmd, roomID, secret, deviceID string) error {
 	u := cmd.Conn.UserID
-	dh, err := h.deviceHash(device)
+	dh, err := h.deviceHash(deviceID)
 	if err != nil {
 		return err
 	}

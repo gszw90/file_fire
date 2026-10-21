@@ -13,7 +13,7 @@ import { initialState, reducer, needsGapFill, type Action } from "./reducer";
 import { ensureIdentity } from "./identity";
 import { asError, ApiError, getMessages, getRooms } from "./api";
 import { Socket } from "./socket";
-import { collectDeviceTraits } from "./device";
+import { deviceId } from "./device";
 import type {
   AppState,
   ChatMessage,
@@ -185,7 +185,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         await s.send(
           "room.join",
           id,
-          { invite_secret: secret, device: collectDeviceTraits() },
+          { invite_secret: secret, device_id: deviceId() },
           {
             requestId,
             onAck: () => {

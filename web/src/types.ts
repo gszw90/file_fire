@@ -92,16 +92,6 @@ export interface SearchHit {
   snippet: string;
   file_name: string | null;
 }
-export interface DeviceTraits {
-  user_agent: string;
-  language: string;
-  languages: string[];
-  time_zone: string;
-  screen: { width: number; height: number; color_depth: number };
-  device_pixel_ratio: number;
-  hardware_concurrency: number | null;
-  platform: string | null;
-}
 // Body of every HTTP API response; code 0 is success.
 export interface ApiResponse<T> {
   code: number;

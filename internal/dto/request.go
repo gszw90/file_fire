@@ -1,7 +1,5 @@
 package dto
 
-import "encoding/json"
-
 // Request payloads decoded by the HTTP and WebSocket layers.
 
 type BatchItemRequest struct {
@@ -20,23 +18,6 @@ type BatchRequest struct {
 type HistoryQuery struct {
 	Before, After, Around *int64
 	Limit                 int
-}
-
-// DeviceTraits are the browser features sent with room.join (ws-protocol.md).
-// Pointers distinguish missing fields; raw values are never persisted.
-type DeviceTraits struct {
-	UserAgent *string   `json:"user_agent"`
-	Language  *string   `json:"language"`
-	Languages *[]string `json:"languages"`
-	TimeZone  *string   `json:"time_zone"`
-	Screen    *struct {
-		Width      *float64 `json:"width"`
-		Height     *float64 `json:"height"`
-		ColorDepth *float64 `json:"color_depth"`
-	} `json:"screen"`
-	DevicePixelRatio    *float64        `json:"device_pixel_ratio"`
-	HardwareConcurrency json.RawMessage `json:"hardware_concurrency"` // number | null, required
-	Platform            json.RawMessage `json:"platform"`             // string | null, required
 }
 
 // HTTP request bindings, decoded by gin: `uri` from route params, `form`

@@ -54,7 +54,7 @@ func TestInvitation(t *testing.T) {
 	}
 	// Invalid device data fails before anything is consumed.
 	pl := loser.Dial()
-	if _, err := pl.Cmd("room.join", room, map[string]any{"invite_secret": testsrv.Secret(inv2), "device": map[string]any{}}); err == nil || err.Code != apperr.ApiErrCodeInvalidRequest {
+	if _, err := pl.Cmd("room.join", room, map[string]any{"invite_secret": testsrv.Secret(inv2), "device_id": ""}); err == nil || err.Code != apperr.ApiErrCodeInvalidRequest {
 		t.Fatalf("bad device: %v", err)
 	}
 	if err := pl.Join(room, inv2, "ua-loser"); err != nil {

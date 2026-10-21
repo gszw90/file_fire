@@ -389,15 +389,6 @@ func (p *Page) Snapshot(room string) dto.RoomSnapshot {
 	return snap
 }
 
-// Device is a valid DeviceTraits payload; vary ua to get distinct hashes.
-func Device(ua string) map[string]any {
-	return map[string]any{
-		"user_agent": ua, "language": "zh-CN", "languages": []string{"zh-CN", "en"}, "time_zone": "Asia/Shanghai",
-		"screen": map[string]any{"width": 1920, "height": 1080, "color_depth": 24}, "device_pixel_ratio": 2,
-		"hardware_concurrency": 8, "platform": "MacIntel",
-	}
-}
-
 // CreateRoom creates a room from page p and returns room id and invite URL.
 func (p *Page) CreateRoom() (string, string) {
 	var r struct {
@@ -414,9 +405,9 @@ func Secret(inviteURL string) string {
 	return s
 }
 
-// Join redeems an invite from page p.
-func (p *Page) Join(room, inviteURL, ua string) *apperr.APIError {
-	_, err := p.Cmd("room.join", room, map[string]any{"invite_secret": Secret(inviteURL), "device": Device(ua)})
+// Join redeems an invite from page p; vary device to get distinct device hashes.
+func (p *Page) Join(room, inviteURL, device string) *apperr.APIError {
+	_, err := p.Cmd("room.join", room, map[string]any{"invite_secret": Secret(inviteURL), "device_id": device})
 	return err
 }
 

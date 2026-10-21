@@ -55,8 +55,8 @@ const (
 // Command payloads.
 
 type JoinPayload struct {
-	InviteSecret string            `json:"invite_secret"`
-	Device       *dto.DeviceTraits `json:"device"`
+	InviteSecret string `json:"invite_secret"`
+	DeviceID     string `json:"device_id"`
 }
 
 type SendTextPayload struct {
