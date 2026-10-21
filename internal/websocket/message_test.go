@@ -131,3 +131,31 @@ func TestPresenceAndMemberJoined(t *testing.T) {
 		}
 	}
 }
+
+// A member whose grace ends drops out of every member's room list count,
+// including pages not subscribed to the room.
+func TestPresenceRefreshesRoomLists(t *testing.T) {
+	e := testsrv.Start(t, nil)
+	a, b := e.NewClient(), e.NewClient()
+	pa := a.Dial()
+	room, inv := pa.CreateRoom()
+	pb := b.Dial()
+	if err := pb.Join(room, inv, "ua-b"); err != nil {
+		t.Fatal(err)
+	}
+	home := a.Dial()
+	mark := home.Mark()
+	pb.Close()
+	testsrv.Eventually(t, func() bool {
+		return e.Count(`SELECT COUNT(*) FROM members WHERE room_id = ? AND offline_since IS NOT NULL`, room) == 1
+	}, "b disconnected")
+	e.Clock.Advance(e.Cfg.MemberGracePeriod)
+	e.Hub.CheckRoom(room)
+	home.WaitAfter(mark, websocket.EvtRoomsChanged, "")
+	var list struct {
+		Rooms []dto.RoomSummary `json:"rooms"`
+	}
+	if code := a.Do("GET", "/api/room", nil, &list); code != 0 || len(list.Rooms) != 1 || list.Rooms[0].OnlineCount != 1 {
+		t.Fatalf("room list after grace: %d %+v", code, list)
+	}
+}

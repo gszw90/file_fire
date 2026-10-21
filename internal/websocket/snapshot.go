@@ -81,10 +81,8 @@ func (h *Hub) personalize(base *dto.RoomSnapshot, userID string) dto.RoomSnapsho
 }
 
 // broadcastSnapshot sends each subscribed user its own snapshot (rt.mu held).
+// It runs without subscribers too: presence changes still reach room lists.
 func (h *Hub) broadcastSnapshot(rt *Room) {
-	if len(rt.subs) == 0 {
-		return
-	}
 	base, err := h.buildSnapshot(rt)
 	if err != nil || base == nil {
 		if err != nil {
@@ -103,7 +101,8 @@ func (h *Hub) broadcastSnapshot(rt *Room) {
 
 // broadcastPresence sends room.presence when the set of members shown online
 // differs from the last one sent (rt.mu held). Snapshots are broadcast on
-// every room change, so presence piggybacks on them.
+// every room change, so presence piggybacks on them. Every member's room
+// list shows the online count, so members also get rooms.changed.
 func (h *Hub) broadcastPresence(rt *Room, snap *dto.RoomSnapshot) {
 	online := []string{}
 	for _, m := range snap.Members {
@@ -117,4 +116,9 @@ func (h *Hub) broadcastPresence(rt *Room, snap *dto.RoomSnapshot) {
 	}
 	rt.online = online
 	h.broadcast(rt, event(EvtRoomPresence, rt.id, "", PresencePayload{OnlineCount: len(online), OnlineUserIDs: online}))
+	members := make([]string, 0, len(snap.Members))
+	for _, m := range snap.Members {
+		members = append(members, m.UserID)
+	}
+	h.roomsChanged(members...)
 }
