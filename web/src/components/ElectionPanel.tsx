@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import { useEffect, useState } from "react";
 import { useStore } from "../store";
 import { asError } from "../api";
@@ -54,10 +55,11 @@ export default function ElectionPanel({ roomId }: { roomId: string }) {
             {name(result.winner_id)}
           </strong>
           <button
+            className="icon-button"
             aria-label="关闭竞选结果"
             onClick={() => setDismissedResult(resultKey)}
           >
-            ×
+            <Icon name="close" />
           </button>
         </div>
         <p>

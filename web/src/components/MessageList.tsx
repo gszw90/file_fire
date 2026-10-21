@@ -3,6 +3,7 @@ import { useStore } from "../store";
 import { asError } from "../api";
 import { useToast } from "./Toast";
 import Message from "./Message";
+import Icon, { EmptyArt } from "./Icon";
 import type { ChatMessage, PendingText } from "../types";
 export default function MessageList({
   roomId,
@@ -166,7 +167,9 @@ export default function MessageList({
       >
         <div ref={top} />
         {error && (
-          <button onClick={() => void older()}>{error} · 点击重试</button>
+          <button className="history-more" onClick={() => void older()}>
+            {error}，点击重试
+          </button>
         )}
         {v?.has_older && (
           <button className="history-more" onClick={() => void older()}>
@@ -175,9 +178,9 @@ export default function MessageList({
         )}
         {v?.messages.length === 0 && (
           <div className="empty">
-            <span>✳</span>
-            <h2>分享从这里开始</h2>
-            <p>发送一条消息，或添加想要分享的文件。</p>
+            <EmptyArt />
+            <h2>这里还没有内容</h2>
+            <p>发一条消息，或把文件拖进来。需要别人加入时，点“邀请”。</p>
           </div>
         )}
         {v?.messages.map((message) => (
@@ -188,19 +191,27 @@ export default function MessageList({
           />
         ))}
         {v?.pending_text.map((p) => (
-          <div className="pending-message" key={p.client_message_id}>
+          <div
+            className={`pending-message ${p.state}`}
+            key={p.client_message_id}
+          >
             <p>{p.text}</p>
-            <small>{p.state === "sending" ? "发送中" : "未送达"}</small>
-            {p.state === "failed" && (
-              <button onClick={() => void resend(p)}>重发</button>
-            )}
+            <small>
+              {p.state === "sending" ? "发送中" : "未送达"}
+              {p.state === "failed" && (
+                <button className="link-button" onClick={() => void resend(p)}>
+                  重发
+                </button>
+              )}
+            </small>
           </div>
         ))}
         <div ref={bottom} />
       </div>
       {(unread || v?.detached) && (
         <button className="new-messages" onClick={() => void latest()}>
-          {v?.detached ? "回到最新" : "有新消息 ↓"}
+          <Icon name="down" />
+          {v?.detached ? "回到最新" : "有新消息"}
         </button>
       )}
     </div>

@@ -17,7 +17,7 @@ test("local drafts, text-only Enter, original downloads and native file cards", 
   expect(await b.page.locator(".attachment").count()).toBe(0);
   await sendText(a.page, "文字先行");
   await expect(a.page.locator(".draft")).toHaveCount(2);
-  await a.page.getByRole("button", { name: "发送 ↑", exact: true }).click();
+  await a.page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(b.page.locator(".attachment")).toHaveCount(2);
   for (const [name, bytes] of [
     ["picture.png", png],
@@ -73,7 +73,7 @@ test("paste and drag prepare local attachments without clearing text", async ({
     .getByRole("button", { name: "移除 pasted.png", exact: true })
     .click();
   await expect(a.page.locator(".draft")).toHaveCount(1);
-  await a.page.getByRole("button", { name: "发送 ↑", exact: true }).click();
+  await a.page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(a.page.locator(".attachment")).toContainText("dragged.bin");
   await expect(a.page.locator(".bubble p")).toHaveText("配套文字");
 });

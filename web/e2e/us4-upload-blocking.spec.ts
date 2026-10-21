@@ -27,10 +27,10 @@ test("slow upload does not block text and locks only this identity in this room"
     mimeType: "application/octet-stream",
     buffer: Buffer.from("slow"),
   });
-  await a.page.getByRole("button", { name: "发送 ↑", exact: true }).click();
+  await a.page.getByRole("button", { name: "发送", exact: true }).click();
   try {
     await expect(
-      second.getByRole("button", { name: "＋ 选择文件", exact: true }),
+      second.getByRole("button", { name: "选择文件", exact: true }),
     ).toBeDisabled();
     await second.getByRole("region", {name:"发送消息",exact:true}).evaluate(el => {
       const transfer = new DataTransfer();
@@ -40,14 +40,14 @@ test("slow upload does not block text and locks only this identity in this room"
     await expect(second.getByText("正在发送附件，请稍后再试", {exact:true})).toBeVisible();
     await expect(second.locator(".draft")).toHaveCount(1);
     await expect(
-      b.page.getByRole("button", { name: "＋ 选择文件", exact: true }),
+      b.page.getByRole("button", { name: "选择文件", exact: true }),
     ).toBeEnabled();
     await sendText(a.page, "上传仍可聊天");
     await expect(
       b.page.getByText("上传仍可聊天", { exact: true }),
     ).toBeVisible();
     await second.getByLabel("消息", { exact: true }).fill("另页文字");
-    await second.getByRole("button", { name: "发送 ↑", exact: true }).click();
+    await second.getByRole("button", { name: "发送", exact: true }).click();
     await expect(b.page.getByText("另页文字", { exact: true })).toBeVisible();
     await expect(second.locator(".draft")).toHaveCount(1);
     expect(await a.page.locator("progress,[role=progressbar]").count()).toBe(0);
@@ -72,7 +72,7 @@ test("transient failure recovers once and persistent failure offers manual retry
     mimeType: "application/octet-stream",
     buffer: Buffer.from("retry"),
   });
-  await a.page.getByRole("button", { name: "发送 ↑", exact: true }).click();
+  await a.page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(
     a.page.locator(".attachment").filter({ hasText: "retry.bin" }),
   ).toHaveCount(1);
@@ -87,7 +87,7 @@ test("transient failure recovers once and persistent failure offers manual retry
     mimeType: "application/octet-stream",
     buffer: Buffer.from("fail"),
   });
-  await a.page.getByRole("button", { name: "发送 ↑", exact: true }).click();
+  await a.page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(
     a.page.getByRole("button", { name: "重试", exact: true }),
   ).toBeVisible({ timeout: 30000 });
@@ -118,13 +118,13 @@ test("closing the upload owner page releases the other page picker", async ({
       mimeType: "application/octet-stream",
       buffer: Buffer.from("close"),
     });
-    await a.page.getByRole("button", { name: "发送 ↑", exact: true }).click();
+    await a.page.getByRole("button", { name: "发送", exact: true }).click();
     await expect(
-      tab.getByRole("button", { name: "＋ 选择文件", exact: true }),
+      tab.getByRole("button", { name: "选择文件", exact: true }),
     ).toBeDisabled();
     await a.page.close();
     await expect(
-      tab.getByRole("button", { name: "＋ 选择文件", exact: true }),
+      tab.getByRole("button", { name: "选择文件", exact: true }),
     ).toBeEnabled();
   } finally {
     release();

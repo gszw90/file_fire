@@ -55,7 +55,7 @@ test("core actions can be completed through keyboard controls", async ({
   const chosen = a.page.waitForEvent("filechooser");
   await press(
     a.page,
-    a.page.getByRole("button", { name: "＋ 选择文件", exact: true }),
+    a.page.getByRole("button", { name: "选择文件", exact: true }),
   );
   await (
     await chosen
@@ -66,7 +66,7 @@ test("core actions can be completed through keyboard controls", async ({
   });
   await press(
     a.page,
-    a.page.getByRole("button", { name: "发送 ↑", exact: true }),
+    a.page.getByRole("button", { name: "发送", exact: true }),
   );
   await expect(
     b.page.getByRole("link", { name: "下载", exact: true }),

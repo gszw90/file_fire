@@ -54,7 +54,7 @@ test("contract UI: plain text, IME, length and clipboard failure", async ({
   ).toBeVisible();
   await input.fill("😀".repeat(10001));
   await expect(
-    page.getByRole("button", { name: "发送 ↑", exact: true }),
+    page.getByRole("button", { name: "发送", exact: true }),
   ).toBeDisabled();
   await expect(page.locator(".counter")).toHaveText("10001 / 10000");
 });
@@ -74,7 +74,7 @@ test("contract UI: drafts are local, Enter keeps files, errors retry manually", 
   await page.getByLabel("消息", { exact: true }).press("Enter");
   await expect(page.locator(".draft")).toHaveCount(1);
   h.failUpload = true;
-  await page.getByRole("button", { name: "发送 ↑", exact: true }).click();
+  await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(
     page.getByText("服务器磁盘空间不足", { exact: true }),
   ).toBeVisible();
@@ -95,7 +95,7 @@ test("contract UI: busy leaves attachments as drafts and still sends text", asyn
   });
   h.busy = true;
   await page.getByLabel("消息", { exact: true }).fill("文字照常发送");
-  await page.getByRole("button", { name: "发送 ↑", exact: true }).click();
+  await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(page.locator(".bubble")).toContainText("文字照常发送");
   await expect(page.locator(".draft")).toContainText(
     "正在发送附件，请稍后再试",
@@ -334,7 +334,7 @@ test("contract UI: keyboard vote and stale search response isolation", async ({
       await held;
     }
     await route
-      .fulfill({ json: { hits: [], next_cursor: null } })
+      .fulfill({ json: { code: 0, message: "success", data: { hits: [], next_cursor: null } } })
       .catch(() => {});
   });
   await page.getByRole("button", { name: "搜索", exact: true }).click();
@@ -368,7 +368,7 @@ test("contract UI: history follows current nicknames", async ({ page }) => {
  await page.getByLabel("消息", { exact: true }).fill("改名前的消息");
  await page.getByLabel("消息", { exact: true }).press("Enter");
  await expect(page.locator(".message-meta strong")).toHaveText("云杉");
- await page.getByRole("link", { name: "F FILE FIRE" }).click();
+ await page.getByRole("link", { name: "File Fire" }).click();
  await page.getByRole("button", { name: "修改昵称" }).click();
  await page.getByRole("textbox", { name: "昵称", exact: true }).fill("新的昵称");
  await page.getByRole("button", { name: "保存", exact: true }).click();
@@ -420,7 +420,7 @@ test("contract UI: LAN HTTP without randomUUID supports commands and attachments
  await page.getByLabel("选择附件文件").setInputFiles({ name: "mobile.txt", mimeType: "text/plain", buffer: Buffer.from("mobile") });
  await expect(page.locator(".draft")).toHaveCount(1);
  h.failUpload = true;
- await page.getByRole("button", { name: "发送 ↑", exact: true }).click();
+ await page.getByRole("button", { name: "发送", exact: true }).click();
  await expect(page.getByText("服务器磁盘空间不足", { exact: true })).toBeVisible();
  h.failUpload = false;
  await page.getByRole("button", { name: "重试", exact: true }).click();

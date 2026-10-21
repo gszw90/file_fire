@@ -34,7 +34,7 @@ test("text keyboard, code points, clipboard fallback, IME and safe rendering", a
   expect(await b.page.locator(".bubble img").count()).toBe(0);
   await input.fill("a".repeat(10001));
   await expect(
-    a.page.getByRole("button", { name: "发送 ↑", exact: true }),
+    a.page.getByRole("button", { name: "发送", exact: true }),
   ).toBeDisabled();
   await input.fill("输入法");
   await input.dispatchEvent("keydown", {

@@ -3,6 +3,7 @@ import { useToast } from "./Toast";
 import { formatBytes, splitHighlight, senderNickname } from "../text";
 import { useStore } from "../store";
 import ImagePreview from "./ImagePreview";
+import Icon from "./Icon";
 import type { ChatMessage } from "../types";
 export default function Message({
   message,
@@ -37,14 +38,15 @@ export default function Message({
       </div>
     );
   const attachment = message.attachment;
+  const mine = !!message.sender && message.sender.user_id === state.me?.user_id;
   return (
     <article
-      className={`message ${highlight ? "highlight" : ""}`}
+      className={`message${mine ? " mine" : ""}${highlight ? " highlight" : ""}`}
       data-seq={message.seq}
       data-message-id={message.id}
       aria-current={highlight ? "true" : undefined}
     >
-      <div className="message-avatar">
+      <div className="message-avatar" aria-hidden="true">
         {nickname.slice(0, 1) || "?"}
       </div>
       <div className="message-body">
@@ -74,15 +76,17 @@ export default function Message({
               {message.kind === "image" && attachment.previewable ? (
                 <ImagePreview attachment={attachment} />
               ) : (
-                <span className="file-icon" aria-hidden>
-                  ↧
+                <span className="file-icon" aria-hidden="true">
+                  <Icon name="file" />
+                  <b>{extension(attachment.name)}</b>
                 </span>
               )}
-              <div>
+              <div className="attachment-info">
                 <strong>{attachment.name}</strong>
                 <small>{formatBytes(attachment.size_bytes)}</small>
               </div>
-              <a href={attachment.download_path} download>
+              <a className="download" href={attachment.download_path} download>
+                <Icon name="down" />
                 下载
               </a>
             </div>
@@ -100,4 +104,8 @@ export function Highlight({ text, query }: { text: string; query: string }) {
       )}
     </>
   );
+}
+export function extension(name: string) {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 && name.length - dot <= 5 ? name.slice(dot + 1) : "";
 }

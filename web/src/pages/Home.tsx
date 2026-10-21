@@ -3,36 +3,45 @@ import { navigate } from "../App";
 import { useStore } from "../store";
 import { asError } from "../api";
 import { useToast } from "../components/Toast";
+import Icon, { HomeArt, RoomToken } from "../components/Icon";
 import type { Me } from "../types";
-export function RoomList() {
+export function RoomList({
+  current,
+  onPick,
+}: {
+  current?: string;
+  onPick?: () => void;
+}) {
   const { state } = useStore();
   return (
-    <nav aria-label="我的会话">
+    <nav className="room-list" aria-label="我的会话">
       <h2>
         我的会话 <span className="count">{state.rooms.length}</span>
       </h2>
       {!state.rooms.length && (
-        <p className="muted">还没有会话，创建一个开始分享。</p>
+        <p className="muted">还没有会话。创建一个，或打开别人发来的邀请链接。</p>
       )}
       {state.rooms.map((room) => (
         <a
           className="room-link"
           key={room.room_id}
           href={`/r/${room.room_id}`}
+          aria-current={room.room_id === current ? "page" : undefined}
           onClick={(e) => {
             e.preventDefault();
+            onPick?.();
             navigate(`/r/${room.room_id}`);
           }}
         >
-          <span className="room-avatar">#</span>
-          <span>
-            <strong>{room.room_id.slice(0, 8)}</strong>
+          <RoomToken roomId={room.room_id} />
+          <span className="room-link-text">
+            <strong>#{room.room_id.slice(0, 8)}</strong>
             <small>
-              {room.online_count} 人在线{" "}
-              {room.owner_id === state.me?.user_id ? "· 我是所有者" : ""}
+              {room.online_count} 人在线
+              {room.owner_id === state.me?.user_id ? "，我是所有者" : ""}
             </small>
           </span>
-          <span>↗</span>
+          <Icon name="chevron" />
         </a>
       ))}
     </nav>
@@ -67,7 +76,7 @@ export default function Home() {
   }
   function join() {
     try {
-      const target = new URL(url, window.location.origin);
+      const target = new URL(url.trim(), window.location.origin);
       if (
         target.origin !== window.location.origin ||
         !/^\/r\/[^/]+$/.test(target.pathname) ||
@@ -82,32 +91,22 @@ export default function Home() {
   return (
     <main className="home">
       <section className="hero">
-        <div className="eyebrow">轻松分享 · 无需注册</div>
-        <h1>
-          分享文件，
-          <br />
-          <span>也分享好心情。</span>
-        </h1>
+        <HomeArt />
+        <h1>分享文件，用完即散</h1>
         <p className="lead">
-          一个临时空间，容纳文字、图片与文件。
-          <br />
-          创建会话，发送邀请，和需要的人一起分享。
+          创建一个临时会话，把邀请发给需要的人。文字、图片和原文件都在这里传递，会话结束后一并删除。
         </p>
-        <div className="nickname">
-          你好，<strong>{state.me?.nickname ?? "…"}</strong>
-          <button
-            className="link-button"
-            onClick={() => {
-              setNickname(state.me?.nickname ?? "");
-              setEditing(true);
-            }}
-          >
-            修改昵称
-          </button>
-        </div>
-        {editing && (
+        <button
+          className="primary create"
+          disabled={busy || state.connection.status !== "open"}
+          onClick={() => void create()}
+        >
+          <Icon name="plus" />
+          创建会话
+        </button>
+        {editing ? (
           <form
-            className="actions"
+            className="nickname-form"
             onSubmit={(e) => {
               e.preventDefault();
               void rename();
@@ -127,15 +126,20 @@ export default function Home() {
               取消
             </button>
           </form>
+        ) : (
+          <p className="nickname">
+            其他人会看到你叫 <strong>{state.me?.nickname ?? "…"}</strong>
+            <button
+              className="link-button"
+              onClick={() => {
+                setNickname(state.me?.nickname ?? "");
+                setEditing(true);
+              }}
+            >
+              修改昵称
+            </button>
+          </p>
         )}
-        <button
-          className="primary create"
-          disabled={busy || state.connection.status !== "open"}
-          onClick={() => void create()}
-        >
-          ＋ 创建会话
-        </button>
-        <p className="fine">只有持有邀请的人可以加入</p>
         <form
           className="join-link"
           onSubmit={(e) => {
@@ -144,10 +148,11 @@ export default function Home() {
           }}
         >
           <label htmlFor="invite-url">已经有邀请？</label>
-          <div className="actions">
+          <div className="field-row">
             <input
               id="invite-url"
               type="url"
+              inputMode="url"
               placeholder="粘贴邀请链接"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
@@ -155,15 +160,14 @@ export default function Home() {
             <button disabled={!url.trim()}>加入</button>
           </div>
         </form>
+        <ul className="facts">
+          <li>无需注册</li>
+          <li>只有持有邀请的人能加入</li>
+          <li>文件原样下载，不压缩</li>
+        </ul>
       </section>
       <section className="home-rooms">
         <RoomList />
-        <div className="privacy-note">
-          <span>◇</span>
-          <h3>分享此刻，不留负担</h3>
-          <p>无需注册 · 私密邀请 · 原文件下载</p>
-          <p>会话结束后，消息与文件一并删除。</p>
-        </div>
       </section>
     </main>
   );

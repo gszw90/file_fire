@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import { useEffect, useId, useRef, useState } from "react";
 import qrcode from "qrcode-generator";
 import { asError, createInvite } from "../api";
@@ -55,9 +56,9 @@ export default function InviteDialog({
     <dialog ref={dialog} aria-labelledby={title} onCancel={onClose}>
       <div className="panel-title">
         <h2 id={title}>邀请加入会话</h2>
-        <button aria-label="关闭邀请" onClick={onClose}>
-          ×
-        </button>
+        <button className="icon-button" aria-label="关闭邀请" onClick={onClose}>
+<Icon name="close" />
+</button>
       </div>
       <div role="tablist" aria-label="邀请方式">
         {["邀请链接", "邀请二维码"].map((name, index) => (

@@ -12,11 +12,14 @@ import MessageList from "../components/MessageList";
 import Composer from "../components/Composer";
 import SearchPanel from "../components/SearchPanel";
 import ElectionPanel from "../components/ElectionPanel";
+import Icon, { Flame, RoomToken } from "../components/Icon";
 import type { RoomTerminal } from "../types";
 function TerminalNotice({ terminal }: { terminal: RoomTerminal }) {
   return (
     <section className="terminal" role="alert">
-      <span className="terminal-icon">◇</span>
+      <span className="terminal-icon" aria-hidden="true">
+        <Flame />
+      </span>
       <h1>
         {terminal.kind === "destroyed"
           ? "会话已结束"
@@ -35,7 +38,9 @@ function TerminalNotice({ terminal }: { terminal: RoomTerminal }) {
             : "请获取新的邀请链接。"}
         </p>
       )}
-      <button onClick={() => navigate("/")}>返回首页</button>
+      <button className="primary" onClick={() => navigate("/")}>
+        返回首页
+      </button>
     </section>
   );
 }
@@ -143,54 +148,77 @@ export default function Room({
     snapshot?.owner_id === state.me?.user_id &&
     snapshot?.status === "active" &&
     snapshot.owner_online;
+  const ownerName = snapshot?.members.find(
+    (m) => m.user_id === snapshot.owner_id,
+  )?.nickname;
   return (
     <main className="workspace">
       <aside className={sidebar ? "room-sidebar expanded" : "room-sidebar"}>
-        <RoomList />
-        <button className="link-button" onClick={() => navigate("/")}>
-          ＋ 创建或加入其他会话
+        <RoomList current={roomId} onPick={() => setSidebar(false)} />
+        <button className="new-room" onClick={() => navigate("/")}>
+          <Icon name="plus" />
+          创建或加入其他会话
         </button>
       </aside>
+      {sidebar && (
+        <div
+          className="scrim mobile-only"
+          aria-hidden="true"
+          onClick={() => setSidebar(false)}
+        />
+      )}
       <section className="chat">
         <header className="room-header">
-          <button className="mobile-only" onClick={() => setSidebar(!sidebar)}>
-            会话
+          <button
+            className="icon-button mobile-only"
+            aria-expanded={sidebar}
+            onClick={() => setSidebar(!sidebar)}
+          >
+            <Icon name="menu" />
+            <span className="label">会话</span>
           </button>
+          <RoomToken roomId={roomId} />
           <div className="room-heading">
-            <div className="eyebrow">临时分享空间</div>
             <h1>#{roomId.slice(0, 8)}</h1>
             {snapshot && (
               <p>
-                {snapshot.members.filter((m) => m.online).length} 人在线 ·{" "}
-                {snapshot.members.find((m) => m.user_id === snapshot.owner_id)
-                  ?.nickname ?? "竞选中"}{" "}
+                <span className="online-dot" aria-hidden="true" />
+                {snapshot.members.filter((m) => m.online).length} 人在线
                 {snapshot.owner_id
-                  ? snapshot.owner_online
-                    ? "在线"
-                    : "所有者离线"
-                  : ""}
+                  ? `，所有者 ${ownerName ?? "成员"}${snapshot.owner_online ? "" : "（离线）"}`
+                  : "，正在选新所有者"}
               </p>
             )}
           </div>
           {snapshot && !terminal && (
-            <div className="actions room-tools">
+            <div className="room-tools">
               <button
+                className="icon-button"
+                aria-pressed={panel === "search"}
                 onClick={() => setPanel(panel === "search" ? null : "search")}
               >
-                搜索
+                <Icon name="search" />
+                <span className="label">搜索</span>
               </button>
               <button
+                className="icon-button"
+                aria-pressed={panel === "members"}
                 onClick={() => setPanel(panel === "members" ? null : "members")}
               >
-                成员
+                <Icon name="users" />
+                <span className="label">成员</span>
               </button>
-              <button className="primary" onClick={() => setShowInvite(true)}>
-                邀请
+              <button className="primary invite" onClick={() => setShowInvite(true)}>
+                <Icon name="link" />
+                <span className="label">邀请</span>
               </button>
-              <button onClick={() => setConfirm("leave")}>离开</button>
+              <span className="tool-divider" aria-hidden="true" />
+              <button className="quiet" onClick={() => setConfirm("leave")}>
+                离开
+              </button>
               {management && (
                 <button
-                  className="danger-text"
+                  className="quiet danger-text"
                   onClick={() => setConfirm("dissolve")}
                 >
                   解散
@@ -199,7 +227,7 @@ export default function Room({
             </div>
           )}
         </header>
-        {joining && (
+      {joining && (
           <p role="status" className="notice">
             正在加入会话…
           </p>

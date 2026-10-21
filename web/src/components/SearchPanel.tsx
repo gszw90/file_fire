@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import { useEffect, useRef, useState } from "react";
 import { asError, search } from "../api";
 import { useStore } from "../store";
@@ -82,9 +83,9 @@ export default function SearchPanel({
     >
       <div className="panel-title">
         <h2>搜索消息</h2>
-        <button aria-label="关闭搜索" onClick={onClose}>
-          ×
-        </button>
+        <button className="icon-button" aria-label="关闭搜索" onClick={onClose}>
+<Icon name="close" />
+</button>
       </div>
       <input
         type="search"

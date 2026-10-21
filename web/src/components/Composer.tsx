@@ -12,6 +12,8 @@ import { asError, ApiError } from "../api";
 import { codePointLength, MAX_TEXT, formatBytes } from "../text";
 import { pause, runBatch, type DraftAttachment } from "../upload";
 import { useToast } from "./Toast";
+import Icon from "./Icon";
+import { extension } from "./Message";
 import type { ChatMessage } from "../types";
 export default function Composer({ roomId }: { roomId: string }) {
   const { state, socket, command, dispatch, generation } = useStore();
@@ -241,9 +243,12 @@ export default function Composer({ roomId }: { roomId: string }) {
               {d.preview_url ? (
                 <img src={d.preview_url} alt={`待发送 ${d.file.name}`} />
               ) : (
-                <span className="file-icon">↧</span>
+                <span className="file-icon" aria-hidden="true">
+                  <Icon name="file" />
+                  <b>{extension(d.file.name)}</b>
+                </span>
               )}
-              <div>
+              <div className="attachment-info">
                 <strong>{d.file.name}</strong>
                 <small>{formatBytes(d.file.size)}</small>
                 {d.file.size > (s?.max_file_bytes ?? 0) && (
@@ -267,6 +272,7 @@ export default function Composer({ roomId }: { roomId: string }) {
               )}
               {["draft", "failed"].includes(d.state) && (
                 <button
+                  className="icon-button remove"
                   aria-label={`移除 ${d.file.name}`}
                   onClick={() => {
                     revoke(d);
@@ -275,7 +281,7 @@ export default function Composer({ roomId }: { roomId: string }) {
                     );
                   }}
                 >
-                  ×
+                  <Icon name="close" />
                 </button>
               )}
             </div>
@@ -285,7 +291,8 @@ export default function Composer({ roomId }: { roomId: string }) {
       <textarea
         ref={textarea}
         aria-label="消息"
-        placeholder="说点什么，或拖入想分享的文件…"
+        placeholder="输入消息，或把文件拖到这里"
+        rows={1}
         value={text}
         disabled={!connected}
         onChange={(e) => setText(e.target.value)}
@@ -317,17 +324,21 @@ export default function Composer({ roomId }: { roomId: string }) {
           }}
         />
         <button
-          className="attach-button"
+          className="icon-button attach-button"
           onClick={() => picker.current?.click()}
           disabled={!connected || blocked || running || remaining <= 0}
         >
-          ＋ 选择文件
+          <Icon name="clip" />
+          <span className="label">选择文件</span>
         </button>
-        <span className={n > MAX_TEXT ? "counter error" : "counter"}>
+        <span
+          className={n > MAX_TEXT ? "counter error" : "counter"}
+          hidden={n < MAX_TEXT * 0.8}
+        >
           {n} / {MAX_TEXT}
         </span>
         <button
-          className="primary"
+          className="primary send"
           onClick={() => send(true)}
           disabled={
             !connected ||
@@ -340,15 +351,16 @@ export default function Composer({ roomId }: { roomId: string }) {
               ))
           }
         >
-          发送 ↑
+          <span className="label">发送</span>
+          <Icon name="send" />
         </button>
       </div>
       <div className="composer-foot">
         <span>
-          单个文件上限 {formatBytes(s?.max_file_bytes ?? 0)} · 会话剩余{" "}
+          单个文件不超过 {formatBytes(s?.max_file_bytes ?? 0)}，会话还可存{" "}
           {formatBytes(remaining)}
         </span>
-        <span>Enter 发送文字 · Shift + Enter 换行</span>
+        <span className="keys">Enter 发送，Shift + Enter 换行</span>
       </div>
     </section>
   );

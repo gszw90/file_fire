@@ -235,12 +235,12 @@ for (const round of [1, 2, 3])
           buffer: Buffer.from("slow"),
         });
         await a.page
-          .getByRole("button", { name: "发送 ↑", exact: true })
+          .getByRole("button", { name: "发送", exact: true })
           .click();
         await putStarted;
         const start = performance.now();
         await expect(
-          pages[1].getByRole("button", { name: "＋ 选择文件", exact: true }),
+          pages[1].getByRole("button", { name: "选择文件", exact: true }),
         ).toBeDisabled();
         for (let n = 0; n < 10; n++) {
           await new Promise((resolve) =>
@@ -300,7 +300,7 @@ for (const round of [1, 2, 3])
                   buffer: Buffer.from("fault"),
                 });
                 await a.page
-                  .getByRole("button", { name: "发送 ↑", exact: true })
+                  .getByRole("button", { name: "发送", exact: true })
                   .click();
                 if (permanent) {
                   await expect(
@@ -427,7 +427,7 @@ for (const round of [1, 2, 3])
           buffer: Buffer.from(name),
         })),
       );
-      await a.page.getByRole("button", { name: "发送 ↑", exact: true }).click();
+      await a.page.getByRole("button", { name: "发送", exact: true }).click();
       await expect(a.page.locator(".draft")).toHaveCount(0, {
         timeout: 120000,
       });
@@ -501,7 +501,7 @@ for (const round of [1, 2, 3])
               buffer: Buffer.from("terminal"),
             });
             await b.page
-              .getByRole("button", { name: "发送 ↑", exact: true })
+              .getByRole("button", { name: "发送", exact: true })
               .click();
             await expect.poll(() => attempts).toBeGreaterThan(0);
             if (dissolve) {

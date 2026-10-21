@@ -49,7 +49,7 @@ test("older history, stable anchor, search unloaded context and no forced scroll
   await expect(b.page.getByText("needle-001", { exact: true })).toBeVisible();
   await sendText(a.page, "新消息不会强制滚动");
   await expect(
-    b.page.getByRole("button", { name: "有新消息 ↓" }),
+    b.page.getByRole("button", { name: "有新消息" }),
   ).toBeVisible();
   await b.page.getByRole("button", { name: "搜索", exact: true }).click();
   await b.page.getByRole("searchbox").fill("needle-001");

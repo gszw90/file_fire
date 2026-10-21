@@ -184,10 +184,10 @@ test("oversized native file is rejected before upload while text still sends", a
     await a.page.getByLabel("选择附件文件").setInputFiles(path);
     await expect(a.page.locator(".draft")).toContainText("超过单文件上限");
     await expect(a.page.locator(".composer-foot")).toContainText(
-      "单个文件上限 1 GB",
+      "单个文件不超过 1 GB",
     );
     await expect(
-      a.page.getByRole("button", { name: "发送 ↑", exact: true }),
+      a.page.getByRole("button", { name: "发送", exact: true }),
     ).toBeDisabled();
     await sendText(a.page, "超限附件不阻塞文字");
     await expect(a.page.locator(".bubble p")).toHaveText("超限附件不阻塞文字");
@@ -216,7 +216,7 @@ test("dissolve invalidates content URLs and removes database rows and original f
     mimeType: "application/octet-stream",
     buffer: Buffer.from("to be deleted"),
   });
-  await a.page.getByRole("button", { name: "发送 ↑", exact: true }).click();
+  await a.page.getByRole("button", { name: "发送", exact: true }).click();
   const link = a.page.getByRole("link", { name: "下载", exact: true });
   await expect(link).toBeVisible();
   const download = (await link.getAttribute("href"))!;

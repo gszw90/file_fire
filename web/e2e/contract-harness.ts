@@ -72,10 +72,13 @@ export async function mockContract(page: Page) {
     const request = route.request(),
       url = new URL(request.url()),
       path = url.pathname;
-    const ok = (value: unknown, status = 200) =>
-      route.fulfill({ status, json: value });
+    const ok = (data: unknown, status = 200) =>
+      route.fulfill({ status, json: { code: 0, message: "success", data } });
     const error = (code: ErrorCode, retryable = false, status = 403) =>
-      ok({ error: { code, message: String(code), retryable, retry_at: null } }, status);
+      route.fulfill({
+        status,
+        json: { code, message: String(code), data: { retryable, retry_at: null } },
+      });
     if (path === "/api/identity") return ok(me);
     if (path === "/api/room")
       return ok({
@@ -190,7 +193,7 @@ export async function mockContract(page: Page) {
     if (path.endsWith("/complete")) {
       snapshot.uploading_user_ids = [];
       snap();
-      return route.fulfill({ status: 204 });
+      return ok(null);
     }
     const batchPath = /\/upload\/([^/]+)$/.exec(path);
     if (batchPath) return ok(batches.get(batchPath[1]));

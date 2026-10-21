@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import { ErrorCode } from "../errors";
 import { useState } from "react";
 import { useStore } from "../store";
@@ -53,9 +54,9 @@ export default function MembersPanel({
     <section className="side-panel" aria-label="成员列表">
       <div className="panel-title">
         <h2>成员 · {snapshot.members.length}</h2>
-        <button onClick={onClose} aria-label="关闭成员列表">
-          ×
-        </button>
+        <button className="icon-button" onClick={onClose} aria-label="关闭成员列表">
+<Icon name="close" />
+</button>
       </div>
       {snapshot.members.map((member) => (
         <div className="member" key={member.user_id}>

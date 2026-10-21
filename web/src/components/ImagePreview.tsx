@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import { useId, useRef, useState } from "react";
 import type { Attachment } from "../types";
 
@@ -14,7 +15,7 @@ export default function ImagePreview({ attachment }: { attachment: Attachment })
   }}>
    <div className="panel-title">
     <h2 id={title}>{attachment.name}</h2>
-    <button aria-label="关闭大图" onClick={() => dialog.current?.close()}>×</button>
+    <button className="icon-button" aria-label="关闭大图" onClick={() => dialog.current?.close()}><Icon name="close" /></button>
    </div>
    {open && <img className="preview-image" src={attachment.preview_path} alt={`大图：${attachment.name}`} />}
   </dialog>
