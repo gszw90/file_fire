@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"database/sql"
 	"time"
 
 	"file_fire/internal/model"
@@ -66,10 +67,10 @@ func (r RoomRepo) MarkEmpty(id string, at time.Time) error {
 
 // SetOwner makes ownerID the active owner; offlineSince keeps a winner's
 // disconnect time so the owner-offline timeout still counts from it.
-func (r RoomRepo) SetOwner(id, ownerID string, offlineSince *time.Time) error {
+func (r RoomRepo) SetOwner(id, ownerID string, offlineSince sql.NullTime) error {
 	var off any
-	if offlineSince != nil {
-		off = model.TS(*offlineSince)
+	if offlineSince.Valid {
+		off = model.TS(offlineSince.Time)
 	}
 	return wrap(r.rooms().Where("id = ?", id).Updates(map[string]any{
 		"owner_id": ownerID, "owner_offline_since": off, "status": model.RoomActive,

@@ -12,7 +12,7 @@ func (h *Hub) displayOnline(rt *Room, m model.MemberInfo) bool {
 	if rt.actualOnline(m.UserID) {
 		return true
 	}
-	return m.OfflineSince != nil && h.now().Before(m.OfflineSince.Add(h.cfg.MemberGracePeriod))
+	return m.OfflineSince.Valid && h.now().Before(m.OfflineSince.Time.Add(h.cfg.MemberGracePeriod))
 }
 
 // buildSnapshot returns the shared part of the room snapshot (rt.mu held).
@@ -26,8 +26,8 @@ func (h *Hub) buildSnapshot(rt *Room) (*dto.RoomSnapshot, error) {
 		return nil, err
 	}
 	snap := &dto.RoomSnapshot{
-		RoomID: rt.id, Status: r.Status, OwnerID: r.OwnerID,
-		OwnerOnline:    r.Owner() != "" && rt.actualOnline(r.Owner()),
+		RoomID: rt.id, Status: r.Status, OwnerID: dto.Ptr(r.OwnerID),
+		OwnerOnline:    r.OwnerID != "" && rt.actualOnline(r.OwnerID),
 		LastMessageSeq: r.LastMessageSeq, UsedBytes: r.UsedBytes,
 		MaxFileBytes: h.cfg.MaxFileBytes, MaxRoomBytes: h.cfg.MaxRoomBytes,
 		Members: make([]dto.Member, 0, len(ms)),
@@ -45,14 +45,14 @@ func (h *Hub) buildSnapshot(rt *Room) (*dto.RoomSnapshot, error) {
 	for _, m := range ms {
 		snap.Members = append(snap.Members, dto.Member{
 			UserID: m.UserID, Nickname: m.Nickname,
-			Online: h.displayOnline(rt, m), OfflineSince: m.OfflineSince,
+			Online: h.displayOnline(rt, m), OfflineSince: dto.TimePtr(m.OfflineSince),
 		})
 	}
 	e, err := h.repo.Election.Get(rt.id)
 	if err != nil || e == nil {
 		return snap, err
 	}
-	st := &dto.ElectionState{ID: e.ID, Phase: e.Phase, Round: e.Round, Deadline: e.Deadline}
+	st := &dto.ElectionState{ID: e.ID, Phase: e.Phase, Round: e.Round, Deadline: dto.TimePtr(e.Deadline)}
 	if st.CandidateIDs, err = h.repo.Election.ActiveCandidates(e.ID); err != nil {
 		return nil, err
 	}
@@ -73,7 +73,9 @@ func (h *Hub) personalize(base *dto.RoomSnapshot, userID string) dto.RoomSnapsho
 		return snap
 	}
 	e := *base.Election
-	e.MyVoted, e.MyChoice, _ = h.repo.Election.VoteOf(e.ID, e.Round, userID)
+	var choice string
+	e.MyVoted, choice, _ = h.repo.Election.VoteOf(e.ID, e.Round, userID)
+	e.MyChoice = dto.Ptr(choice)
 	snap.Election = &e
 	return snap
 }

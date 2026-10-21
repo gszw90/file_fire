@@ -119,8 +119,8 @@ func (s *UploadService) PutItem(userID, roomID, batchID, uploadID string, body i
 		att := &model.Attachment{Base: model.Base{ID: attID, CreatedAt: now}, RoomID: roomID, UploaderUserID: userID,
 			OriginalName: up.Name, SizeBytes: up.Size, MediaType: media, Previewable: previewable}
 		m := model.Message{Base: model.Base{ID: model.NewID(), CreatedAt: now}, RoomID: roomID, Kind: kind,
-			SenderUserID: &userID, SenderNickname: &me.Nickname, AttachmentID: &attID,
-			ClientMessageID: &up.ClientMessageID, SubmissionID: &up.SubmissionID, Attachment: att}
+			SenderUserID: userID, SenderNickname: me.Nickname, AttachmentID: attID,
+			ClientMessageID: up.ClientMessageID, SubmissionID: up.SubmissionID, Attachment: att}
 		var existing *model.Message
 		err = s.hub.InTx(func(tx *repo.Repos) error {
 			var err error

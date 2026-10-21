@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"reflect"
 	"time"
@@ -16,10 +17,13 @@ const TimeLayout = "2006-01-02T15:04:05.000Z07:00"
 // TS formats t for storage and for SQL comparisons.
 func TS(t time.Time) string { return t.UTC().Format(TimeLayout) }
 
-func init() { schema.RegisterSerializer("isotime", isoTime{}) }
+func init() {
+	schema.RegisterSerializer("isotime", isoTime{})
+	schema.RegisterSerializer("nullstr", nullStr{})
+}
 
 // isoTime is the GORM serializer behind `gorm:"serializer:isotime"` for
-// time.Time and *time.Time fields; nil pointers store NULL.
+// time.Time and sql.NullTime fields; an unset sql.NullTime stores NULL.
 type isoTime struct{}
 
 func (isoTime) Scan(ctx context.Context, field *schema.Field, dst reflect.Value, dbValue any) error {
@@ -44,8 +48,8 @@ func (isoTime) Scan(ctx context.Context, field *schema.Field, dst reflect.Value,
 	default:
 		return fmt.Errorf("isotime: unsupported %T", dbValue)
 	}
-	if field.FieldType.Kind() == reflect.Pointer {
-		return field.Set(ctx, dst, &t)
+	if field.FieldType == reflect.TypeFor[sql.NullTime]() {
+		return field.Set(ctx, dst, NullTime(t))
 	}
 	return field.Set(ctx, dst, t)
 }
@@ -54,11 +58,34 @@ func (isoTime) Value(_ context.Context, _ *schema.Field, _ reflect.Value, v any)
 	switch t := v.(type) {
 	case time.Time:
 		return TS(t), nil
-	case *time.Time:
-		if t == nil {
+	case sql.NullTime:
+		if !t.Valid {
 			return nil, nil
 		}
-		return TS(*t), nil
+		return TS(t.Time), nil
 	}
 	return nil, fmt.Errorf("isotime: unsupported %T", v)
+}
+
+// nullStr is the GORM serializer behind `gorm:"serializer:nullstr"` for
+// nullable string columns: "" stores NULL and NULL reads as "".
+type nullStr struct{}
+
+func (nullStr) Scan(ctx context.Context, field *schema.Field, dst reflect.Value, dbValue any) error {
+	switch v := dbValue.(type) {
+	case nil:
+		return field.Set(ctx, dst, "")
+	case string:
+		return field.Set(ctx, dst, v)
+	case []byte:
+		return field.Set(ctx, dst, string(v))
+	}
+	return fmt.Errorf("nullstr: unsupported %T", dbValue)
+}
+
+func (nullStr) Value(_ context.Context, _ *schema.Field, _ reflect.Value, v any) (any, error) {
+	if s, _ := v.(string); s != "" {
+		return s, nil
+	}
+	return nil, nil
 }

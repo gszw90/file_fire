@@ -2,6 +2,7 @@ package websocket
 
 import (
 	"context"
+	"database/sql"
 	"sync"
 	"time"
 
@@ -82,8 +83,8 @@ func (rt *Room) cancelUser(userID string) {
 	}
 }
 
-func (h *Hub) expired(emptySince *time.Time) bool {
-	return emptySince != nil && !h.now().Before(emptySince.Add(h.cfg.EmptyRetention))
+func (h *Hub) expired(emptySince sql.NullTime) bool {
+	return emptySince.Valid && !h.now().Before(emptySince.Time.Add(h.cfg.EmptyRetention))
 }
 
 // requireMember checks, under rt.mu, that the room is usable and userID is a
@@ -175,7 +176,7 @@ func (h *Hub) markEmptyIfNoneOnlineLocked(rt *Room, at time.Time) {
 }
 
 // Expired reports whether an empty room has outlived its retention.
-func (h *Hub) Expired(emptySince *time.Time) bool { return h.expired(emptySince) }
+func (h *Hub) Expired(emptySince sql.NullTime) bool { return h.expired(emptySince) }
 
 // WithMember runs fn under the room lock once userID is checked to be a
 // member of a usable room. fn may be nil for a bare membership check; it must

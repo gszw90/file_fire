@@ -66,7 +66,7 @@ func applyE2EFixture(_ context.Context, cfg config.Config, room, mode string) er
 			return fmt.Errorf("room is already destroying")
 		}
 		if mode == "expired_empty" {
-			if r.EmptySince == nil {
+			if !r.EmptySince.Valid {
 				return fmt.Errorf("room must already have an empty_since timestamp")
 			}
 			var online int64

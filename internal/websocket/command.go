@@ -6,6 +6,7 @@ package websocket
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"strings"
 	"time"
@@ -150,7 +151,7 @@ func (h *Hub) CreateRoom(cmd Cmd) error {
 	now := h.now()
 	var secret string
 	err := h.InTx(func(tx *repo.Repos) error {
-		if err := tx.Room.Create(&model.Room{Base: model.Base{ID: id, CreatedAt: now}, OwnerID: &u, Status: model.RoomActive}); err != nil {
+		if err := tx.Room.Create(&model.Room{Base: model.Base{ID: id, CreatedAt: now}, OwnerID: u, Status: model.RoomActive}); err != nil {
 			return err
 		}
 		if err := tx.Member.Create(id, u, now); err != nil {
@@ -210,7 +211,7 @@ func (h *Hub) Leave(cmd Cmd, roomID string) error {
 		if err := tx.Election.MemberGone(rt.id, u); err != nil {
 			return err
 		}
-		if r.Owner() == u {
+		if r.OwnerID == u {
 			// The leaving owner's pages are removed below, so exclude them from "online".
 			return h.startElectionTx(tx, rt, now, u)
 		}
@@ -275,7 +276,7 @@ func (h *Hub) Join(cmd Cmd, roomID, secret string, device *dto.DeviceTraits) err
 	if inv == nil {
 		return apperr.Err(apperr.ApiErrCodeInvalidInvite, "邀请链接无效或已失效")
 	}
-	if inv.ConsumedBy != nil {
+	if inv.ConsumedBy != "" {
 		return inviteUsed()
 	}
 	now := h.now()
@@ -359,7 +360,7 @@ func (h *Hub) SendText(cmd Cmd, roomID, clientMessageID, submissionID, text stri
 		return err
 	}
 	m := model.Message{Base: model.Base{ID: model.NewID(), CreatedAt: h.MessageTime()}, RoomID: roomID, Kind: model.KindText,
-		SenderUserID: &u, SenderNickname: &me.Nickname, Text: text, ClientMessageID: &clientMessageID, SubmissionID: &submissionID}
+		SenderUserID: u, SenderNickname: me.Nickname, Text: text, ClientMessageID: clientMessageID, SubmissionID: submissionID}
 	if err := h.InTx(func(tx *repo.Repos) error { return tx.Message.Insert(&m) }); err != nil {
 		return err
 	}
@@ -416,7 +417,7 @@ func (h *Hub) requireOwner(rt *Room, userID string) (*model.Room, error) {
 	if r.Status == model.RoomElecting {
 		return nil, apperr.ErrElecting()
 	}
-	if r.Owner() != userID || !rt.actualOnline(userID) {
+	if r.OwnerID != userID || !rt.actualOnline(userID) {
 		return nil, apperr.ErrForbidden()
 	}
 	return r, nil
@@ -480,7 +481,7 @@ func (h *Hub) Transfer(cmd Cmd, roomID, target string) error {
 	if !ok || !rt.actualOnline(target) {
 		return apperr.Err(apperr.ApiErrCodeForbidden, "只能转移给在线的其他成员")
 	}
-	if err := h.repo.Room.SetOwner(roomID, target, nil); err != nil {
+	if err := h.repo.Room.SetOwner(roomID, target, sql.NullTime{}); err != nil {
 		return err
 	}
 	h.ack(cmd, roomID, struct{}{})
@@ -564,8 +565,12 @@ func (h *Hub) Vote(cmd Cmd, roomID, electionID string, round int, candidateID *s
 			return apperr.ErrInvalid("候选人无效")
 		}
 	}
+	choice := ""
+	if candidateID != nil {
+		choice = *candidateID
+	}
 	if err := h.InTx(func(tx *repo.Repos) error {
-		return tx.Election.RecordVote(e.ID, round, u, candidateID, h.now())
+		return tx.Election.RecordVote(e.ID, round, u, choice, h.now())
 	}); err != nil {
 		return err
 	}

@@ -33,7 +33,7 @@ func TestStoredFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	room, err := r.Room.Get("r")
-	if err != nil || room.EmptySince == nil || !room.EmptySince.Equal(now) || room.UpdatedAt.IsZero() {
+	if err != nil || !room.EmptySince.Valid || !room.EmptySince.Time.Equal(now) || room.UpdatedAt.IsZero() {
 		t.Fatalf("reload %+v %v", room, err)
 	}
 	for want := int64(1); want <= 2; want++ {

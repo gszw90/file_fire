@@ -1,13 +1,18 @@
 package dto
 
-import "file_fire/internal/model"
+import (
+	"database/sql"
+	"time"
+
+	"file_fire/internal/model"
+)
 
 // NewChatMessage converts a stored message to its wire form.
 func NewChatMessage(m model.Message) ChatMessage {
 	out := ChatMessage{ID: m.ID, RoomID: m.RoomID, Seq: m.Seq, Kind: m.Kind, Text: m.Text,
-		ClientMessageID: deref(m.ClientMessageID), SubmissionID: deref(m.SubmissionID), CreatedAt: m.CreatedAt}
-	if m.SenderUserID != nil {
-		out.Sender = &Sender{UserID: *m.SenderUserID, Nickname: deref(m.SenderNickname)}
+		ClientMessageID: m.ClientMessageID, SubmissionID: m.SubmissionID, CreatedAt: m.CreatedAt}
+	if m.SenderUserID != "" {
+		out.Sender = &Sender{UserID: m.SenderUserID, Nickname: m.SenderNickname}
 	}
 	if a := m.Attachment; a != nil {
 		base := "/api/room/" + m.RoomID + "/attachment/" + a.ID
@@ -28,10 +33,18 @@ func NewChatMessages(ms []model.Message) []ChatMessage {
 	return out
 }
 
-// deref maps a NULL column to "".
-func deref(p *string) string {
-	if p == nil {
-		return ""
+// Ptr maps "" (a NULL column) to nil so JSON encodes null.
+func Ptr(s string) *string {
+	if s == "" {
+		return nil
 	}
-	return *p
+	return &s
+}
+
+// TimePtr maps an unset time to nil so JSON encodes null.
+func TimePtr(t sql.NullTime) *time.Time {
+	if !t.Valid {
+		return nil
+	}
+	return &t.Time
 }

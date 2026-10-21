@@ -137,17 +137,17 @@ func (r ElectionRepo) CompletedVoters(electionID string, round int) ([]string, e
 	return column(r.votes(electionID, round).Order("voter_id"), "voter_id")
 }
 
-// VoteOf reports whether voterID voted this round and for whom (nil = abstained).
-func (r ElectionRepo) VoteOf(electionID string, round int, voterID string) (voted bool, choice *string, err error) {
+// VoteOf reports whether voterID voted this round and for whom ("" = abstained).
+func (r ElectionRepo) VoteOf(electionID string, round int, voterID string) (voted bool, choice string, err error) {
 	v, err := first[model.ElectionVote](r.votes(electionID, round).Where("voter_id = ?", voterID))
 	if v == nil || err != nil {
-		return false, nil, err
+		return false, "", err
 	}
 	return true, v.CandidateID, nil
 }
 
-// RecordVote stores the vote (candidateID nil abstains) and marks the voter done.
-func (r ElectionRepo) RecordVote(electionID string, round int, voterID string, candidateID *string, now time.Time) error {
+// RecordVote stores the vote (candidateID "" abstains) and marks the voter done.
+func (r ElectionRepo) RecordVote(electionID string, round int, voterID string, candidateID string, now time.Time) error {
 	if err := wrap(r.db.Create(&model.ElectionVote{Base: model.Base{ID: model.NewID(), CreatedAt: now},
 		ElectionID: electionID, Round: round, VoterID: voterID, CandidateID: candidateID})); err != nil {
 		return err

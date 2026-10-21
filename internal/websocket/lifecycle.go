@@ -126,8 +126,8 @@ func (h *Hub) CheckRoom(roomID string) {
 	if changed {
 		h.markEmptyIfNoneOnlineLocked(rt, lastGrace)
 	}
-	if r.Status == model.RoomActive && r.Owner() != "" && !rt.actualOnline(r.Owner()) && r.OwnerOfflineSince != nil &&
-		!now.Before(r.OwnerOfflineSince.Add(h.cfg.OwnerOfflineTimeout)) {
+	if r.Status == model.RoomActive && r.OwnerID != "" && !rt.actualOnline(r.OwnerID) && r.OwnerOfflineSince.Valid &&
+		!now.Before(r.OwnerOfflineSince.Time.Add(h.cfg.OwnerOfflineTimeout)) {
 		if err := h.InTx(func(tx *repo.Repos) error { return h.startElectionTx(tx, rt, now, "") }); err != nil {
 			h.log.Error("owner timeout failed", "room_id", roomID, "err", err)
 		}

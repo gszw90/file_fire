@@ -1,6 +1,7 @@
 package websocket
 
 import (
+	"database/sql"
 	"slices"
 	"time"
 
@@ -30,7 +31,7 @@ func (h *Hub) newElectionTx(tx *repo.Repos, rt *Room, now time.Time, exclude str
 	e := model.Election{Base: model.Base{ID: model.NewID(), CreatedAt: now}, RoomID: rt.id, Phase: model.PhaseWaiting}
 	if len(rt.actualOnlineUsers(exclude)) > 0 {
 		deadline := now.Add(NominationDuration)
-		e.Phase, e.Deadline = model.PhaseNomination, &deadline
+		e.Phase, e.Deadline = model.PhaseNomination, model.NullTime(deadline)
 		h.schedule(rt.id, deadline)
 	}
 	return tx.Election.Create(&e)
@@ -61,7 +62,7 @@ func (h *Hub) onActualOnlineLocked(rt *Room) error {
 
 // open reports whether the phase deadline has not passed yet.
 func (h *Hub) open(e *model.Election) bool {
-	return e.Deadline != nil && h.now().Before(*e.Deadline)
+	return e.Deadline.Valid && h.now().Before(e.Deadline.Time)
 }
 
 // advanceElectionLocked settles every election step that is due (rt.mu held).
@@ -89,7 +90,7 @@ func (h *Hub) electionStepLocked(rt *Room) (bool, error) {
 	if len(rt.actualOnlineUsers("")) == 0 {
 		return true, h.restartElection(rt)
 	}
-	due := e.Deadline != nil && !h.open(e)
+	due := e.Deadline.Valid && !h.open(e)
 	cands, err := h.repo.Election.ActiveCandidates(e.ID)
 	if err != nil {
 		return false, err
@@ -183,11 +184,11 @@ func (h *Hub) startRound(rt *Room, e *model.Election, round int, keep, voters []
 // A winner disconnected within grace keeps their disconnect time, so the
 // owner-offline timeout still counts from it.
 func (h *Hub) elect(rt *Room, e *model.Election, winner, outcome string, tally []dto.TallyEntry) error {
-	var offline *time.Time
+	var offline sql.NullTime
 	if !rt.actualOnline(winner) {
-		if m, _ := h.repo.Member.Get(rt.id, winner); m != nil && m.OfflineSince != nil {
+		if m, _ := h.repo.Member.Get(rt.id, winner); m != nil && m.OfflineSince.Valid {
 			offline = m.OfflineSince
-			h.schedule(rt.id, offline.Add(h.cfg.OwnerOfflineTimeout))
+			h.schedule(rt.id, offline.Time.Add(h.cfg.OwnerOfflineTimeout))
 		}
 	}
 	nick := ""
