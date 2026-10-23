@@ -49,7 +49,7 @@ func NewApp(cfg config.Config, opt websocket.Options, web fs.FS) (*app.App, func
 		Ban:        banRepo,
 		Election:   electionRepo,
 	}
-	hub, cleanup3, err := provideHub(cfg, repos, files, opt)
+	hub, cleanup3, err := websocket.ProvideHub(cfg, repos, files, opt)
 	if err != nil {
 		cleanup2()
 		cleanup()

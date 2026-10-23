@@ -23,7 +23,7 @@ func NewApp(cfg config.Config, opt websocket.Options, web fs.FS) (*app.App, func
 		provideFiles,
 		provideDB,
 		repo.ProviderSet,
-		provideHub,
+		websocket.ProviderSet,
 		service.ProviderSet,
 		route.NewRouter,
 		app.ProviderSet,

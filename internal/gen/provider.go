@@ -6,9 +6,7 @@ package gen
 import (
 	"file_fire/internal/config"
 	"file_fire/internal/db"
-	"file_fire/internal/repo"
 	"file_fire/internal/storage"
-	"file_fire/internal/websocket"
 
 	"gorm.io/gorm"
 )
@@ -29,13 +27,4 @@ func provideDB(files *storage.Files) (*gorm.DB, func(), error) {
 		return nil, nil, err
 	}
 	return d, func() { db.Close(d) }, nil
-}
-
-// provideHub runs startup recovery; cleanup waits for upload writers.
-func provideHub(cfg config.Config, r *repo.Repos, files *storage.Files, opt websocket.Options) (*websocket.Hub, func(), error) {
-	h, err := websocket.NewHub(cfg, r, files, opt)
-	if err != nil {
-		return nil, nil, err
-	}
-	return h, h.Close, nil
 }
