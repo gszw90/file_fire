@@ -4,6 +4,7 @@ package errors
 
 import (
 	"errors"
+	"log/slog"
 	"syscall"
 	"time"
 )
@@ -141,6 +142,17 @@ func AsAPIError(err error) *APIError {
 		return e
 	}
 	return Err(ApiErrCodeInternal, "服务暂时不可用")
+}
+
+// ForClient is AsAPIError for an error about to be answered (HTTP response or
+// WebSocket command.error); internal and storage failures are logged with
+// their cause, which the client never sees.
+func ForClient(err error) *APIError {
+	e := AsAPIError(err)
+	if e.Code == ApiErrCodeInternal || e.Code == ApiErrCodeStorageUnavailable {
+		slog.Error("request failed", "code", e.Code.String(), "err", err)
+	}
+	return e
 }
 
 var (

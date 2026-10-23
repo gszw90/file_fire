@@ -8,7 +8,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"file_fire/internal/dto"
 	apperr "file_fire/internal/errors"
 	"file_fire/internal/handler"
 	"file_fire/internal/middleware"
@@ -35,7 +34,7 @@ func NewRouter(hub *websocket.Hub, svc *service.Services, web fs.FS) http.Handle
 	r.HandleMethodNotAllowed = true
 	r.GET("/healthz", healthHandler.Check)
 	r.HEAD("/healthz", healthHandler.Check)
-	r.GET("/ws", gin.WrapH(websocket.Handler(hub, svc.Identity.Identify)))
+	r.GET("/ws", middleware.NoStore, middleware.RequireOrigin(cfg.AllowsOrigin), middleware.RequireUser(svc.Identity.Identify), websocket.Handler(hub))
 
 	api := r.Group("/api", middleware.NoStore, middleware.CheckOrigin(cfg.AllowsOrigin))
 	api.POST("/identity", identityHandler.Ensure)
@@ -72,7 +71,7 @@ func NewRouter(hub *websocket.Hub, svc *service.Services, web fs.FS) http.Handle
 	})
 	r.NoMethod(func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
-		c.JSON(http.StatusOK, dto.Fail(apperr.ErrInvalid("方法不允许")))
+		middleware.Abort(c, apperr.ErrInvalid("方法不允许"))
 	})
 	return r
 }

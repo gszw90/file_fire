@@ -2,14 +2,17 @@ package websocket_test
 
 import (
 	"encoding/json"
-	"file_fire/internal/dto"
-	apperr "file_fire/internal/errors"
-	"file_fire/internal/model"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
+	"file_fire/internal/dto"
+	apperr "file_fire/internal/errors"
+	"file_fire/internal/model"
 	"file_fire/internal/testsrv"
+	"file_fire/internal/websocket"
 )
 
 type elRoom struct {
@@ -66,10 +69,10 @@ func (r *elRoom) waitEl(i int, ok func(*dto.ElectionState) bool) *dto.ElectionSt
 // settlement they trigger is committed).
 func (r *elRoom) waitOwner(want *testsrv.Client) {
 	r.t.Helper()
-	testsrv.Eventually(r.t, func() bool { o := r.owner_(); return o != nil && *o == want.UserID }, "owner "+want.UserID)
+	testsrv.Eventually(r.t, func() bool { o := r.ownerID(); return o != nil && *o == want.UserID }, "owner "+want.UserID)
 }
 
-func (r *elRoom) owner_() *string {
+func (r *elRoom) ownerID() *string {
 	var v *string
 	r.e.DB().QueryRow(`SELECT owner_id FROM rooms WHERE id = ?`, r.room).Scan(&v)
 	return v
@@ -97,7 +100,7 @@ func TestElectionZeroOneMany(t *testing.T) {
 		r.e.Pick.Store(func(n int) int { return n - 1 })
 		r.ownerLeaves()
 		r.advance(59 * time.Second)
-		if r.owner_() != nil {
+		if r.ownerID() != nil {
 			t.Fatal("decided before the nomination deadline")
 		}
 		r.advance(time.Second)
@@ -143,7 +146,7 @@ func TestElectionZeroOneMany(t *testing.T) {
 		// A member joining now has no vote this round.
 		late := r.e.NewClient()
 		lp := late.Dial()
-		lp.Join(r.room, newInvite(r), "ua-late")
+		lp.MustJoin(r.room, r.cs[0].Invite(r.room), "ua-late") // owner left; any member invites
 		if _, err := lp.Cmd("election.vote", r.room, map[string]any{"election_id": el.ID, "round": 1, "candidate_id": r.cs[0].UserID}); err == nil || err.Code != apperr.ApiErrCodeNotEligible {
 			t.Fatalf("late voter: %v", err)
 		}
@@ -181,11 +184,6 @@ func TestElectionZeroOneMany(t *testing.T) {
 			t.Fatalf("result %+v", res)
 		}
 	})
-}
-
-func newInvite(r *elRoom) string {
-	// The owner left; any member can create invites.
-	return r.cs[0].Invite(r.room)
 }
 
 func vote(r *elRoom, i int, id string, round int, cand *testsrv.Client) {
@@ -288,7 +286,7 @@ func TestElectionDepartures(t *testing.T) {
 		vote(r, 0, el.ID, 1, r.cs[0])
 		vote(r, 1, el.ID, 1, r.cs[0])
 		vote(r, 2, el.ID, 1, r.cs[1])
-		if r.owner_() != nil {
+		if r.ownerID() != nil {
 			t.Fatal("must still wait for voter 3")
 		}
 		r.ps[3].MustCmd("room.leave", r.room, map[string]any{})
@@ -307,15 +305,13 @@ func TestElectionDepartures(t *testing.T) {
 		testsrv.Eventually(t, func() bool {
 			return r.e.Count(`SELECT COUNT(*) FROM members WHERE user_id = ? AND offline_since IS NOT NULL`, r.cs[0].UserID) == 1
 		}, "c0 offline")
-		offlineAt := r.e.Clock.Now()
 		r.advance(30 * time.Second)
-		if r.owner_() != nil {
+		if r.ownerID() != nil {
 			t.Fatal("voter in grace must still be waited for")
 		}
-		r.advance(4 * time.Minute) // round deadline (5 min from start) passes while c0 is... past grace
+		r.advance(4 * time.Minute) // round deadline passes; c0 is past grace by now
 		// c0 exceeded grace before the deadline: no longer a valid candidate → c1 is the only one left.
 		r.waitOwner(r.cs[1])
-		_ = offlineAt
 	})
 	t.Run("winner in grace keeps disconnect time for owner timeout", func(t *testing.T) {
 		r := newElRoom(t, 2)
@@ -335,7 +331,7 @@ func TestElectionDepartures(t *testing.T) {
 		}
 		// Owner timeout counts from that disconnect, not from the win.
 		r.advance(r.e.Cfg.OwnerOfflineTimeout - 30*time.Second)
-		if r.owner_() != nil {
+		if r.ownerID() != nil {
 			t.Fatal("owner timeout must count from the disconnect")
 		}
 	})
@@ -360,7 +356,7 @@ func TestElectionWaiting(t *testing.T) {
 		t.Fatal("nominations must be voided")
 	}
 	// Empty-room destruction still applies while waiting.
-	if r.owner_() != nil {
+	if r.ownerID() != nil {
 		t.Fatal("no owner may be chosen from an empty set")
 	}
 	// Someone comes online: a new election id with a fresh one-minute nomination.
@@ -393,7 +389,7 @@ func TestOwnerTimeout(t *testing.T) {
 	op := r.owner.Dial()
 	op.MustCmd("room.resume", r.room, map[string]any{})
 	r.advance(5 * time.Minute)
-	if o := r.owner_(); o == nil || *o != r.owner.UserID {
+	if o := r.ownerID(); o == nil || *o != r.owner.UserID {
 		t.Fatal("ownership lost despite reconnecting")
 	}
 	// Staying away for the whole timeout starts the election.
@@ -402,7 +398,7 @@ func TestOwnerTimeout(t *testing.T) {
 		return r.e.Count(`SELECT COUNT(*) FROM rooms WHERE id = ? AND owner_offline_since IS NOT NULL`, r.room) == 1
 	}, "owner offline again")
 	r.advance(r.e.Cfg.OwnerOfflineTimeout)
-	if r.owner_() != nil || r.e.Count(`SELECT COUNT(*) FROM elections WHERE room_id = ? AND phase = 'nomination'`, r.room) != 1 {
+	if r.ownerID() != nil || r.e.Count(`SELECT COUNT(*) FROM elections WHERE room_id = ? AND phase = 'nomination'`, r.room) != 1 {
 		t.Fatal("timeout must start the election")
 	}
 	// The former owner returning does not get ownership back.
@@ -416,5 +412,159 @@ func TestOwnerTimeout(t *testing.T) {
 	r2.op.MustCmd("owner.transfer", r2.room, map[string]any{"user_id": r2.cs[0].UserID})
 	if r2.e.Count(`SELECT COUNT(*) FROM elections`) != 0 {
 		t.Fatal("transfer started an election")
+	}
+}
+
+func TestDestroy(t *testing.T) {
+	e := testsrv.Start(t, nil)
+	a, b := e.NewClient(), e.NewClient()
+	pa := a.Dial()
+	room, inv := pa.CreateRoom()
+	pb := b.Dial()
+	pb.MustJoin(room, inv, "ua-b")
+	att := pa.Upload(room, "f", "f.txt", []byte("file")).Message.Attachment
+	pa.Close()
+	pb.Close()
+	testsrv.Eventually(t, func() bool {
+		return e.Count(`SELECT COUNT(*) FROM members WHERE room_id = ? AND offline_since IS NULL`, room) == 0
+	}, "all disconnected")
+	// Not empty while members are within grace.
+	e.Hub.CheckRoom(room)
+	if e.EmptySince(room) != "" {
+		t.Fatal("empty during grace")
+	}
+	disconnect := e.Clock.Now()
+	e.Clock.Advance(e.Cfg.MemberGracePeriod + 5*time.Second)
+	e.Hub.CheckRoom(room)
+	es := e.EmptySince(room)
+	if es != disconnect.Add(e.Cfg.MemberGracePeriod).UTC().Format("2006-01-02T15:04:05.000Z07:00") {
+		t.Fatalf("empty_since %q should be the grace end", es)
+	}
+	// Downloads neither revive nor reset the empty timer.
+	if st := b.Do("GET", att.DownloadPath, nil, nil); st != 0 {
+		t.Fatalf("download %d", st)
+	}
+	if e.EmptySince(room) != es {
+		t.Fatal("download changed empty_since")
+	}
+	// Re-entry within retention stops the timer.
+	pb = b.Dial()
+	pb.MustCmd("room.resume", room, map[string]any{})
+	if e.EmptySince(room) != "" {
+		t.Fatal("re-entry must clear empty_since")
+	}
+	pb.Close()
+	testsrv.Eventually(t, func() bool {
+		return e.Count(`SELECT COUNT(*) FROM members WHERE room_id = ? AND offline_since IS NULL`, room) == 0
+	}, "offline again")
+	e.Clock.Advance(e.Cfg.MemberGracePeriod)
+	e.Hub.CheckRoom(room)
+	// Expired: access is refused immediately even before the sweeper runs.
+	inv2 := a.Invite(room)
+	e.Clock.Advance(e.Cfg.EmptyRetention)
+	if _, err := b.Dial().Cmd("room.resume", room, map[string]any{}); err == nil || err.Code != apperr.ApiErrCodeRoomDestroyed {
+		t.Fatalf("resume after expiry: %v", err)
+	}
+	if err := e.NewClient().Dial().Join(room, inv2, "ua-x"); err == nil || (err.Code != apperr.ApiErrCodeRoomDestroyed && err.Code != apperr.ApiErrCodeRoomNotFound) {
+		t.Fatalf("join after expiry: %v", err)
+	}
+	testsrv.Eventually(t, func() bool { return e.Count(`SELECT COUNT(*) FROM rooms WHERE id = ?`, room) == 0 }, "cleaned")
+	if _, err := os.Stat(filepath.Join(e.Cfg.DataDir, "rooms", room)); !os.IsNotExist(err) {
+		t.Fatal("files left")
+	}
+}
+
+// TestDestroyCleanupFailure: a failing cleanup keeps the room destroying and
+// inaccessible; the sweeper finishes it once storage recovers.
+func TestDestroyCleanupFailure(t *testing.T) {
+	e := testsrv.Start(t, nil)
+	a := e.NewClient()
+	pa := a.Dial()
+	room, _ := pa.CreateRoom()
+	att := pa.Upload(room, "f", "f.txt", []byte("file")).Message.Attachment
+	dir := filepath.Join(e.Cfg.DataDir, "rooms", room)
+	os.Chmod(dir, 0o500) // entries cannot be removed
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	pa.MustCmd("room.dissolve", room, map[string]any{})
+	time.Sleep(100 * time.Millisecond)
+	if n := e.Count(`SELECT COUNT(*) FROM rooms WHERE id = ? AND status = 'destroying'`, room); n != 1 {
+		t.Fatal("room must stay destroying while cleanup fails")
+	}
+	if st := a.Do("GET", att.DownloadPath, nil, nil); st != int(apperr.ApiErrCodeRoomDestroyed) {
+		t.Fatalf("access during failed cleanup: %d", st)
+	}
+	e.Hub.Sweep() // still failing: no harm
+	os.Chmod(dir, 0o700)
+	e.Hub.Sweep()
+	testsrv.Eventually(t, func() bool { return e.Count(`SELECT COUNT(*) FROM rooms WHERE id = ?`, room) == 0 }, "retried cleanup")
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("directory left")
+	}
+}
+
+// Joining shows both members online; a snapshot that leaves the online set
+// unchanged does not make every member refetch its room list.
+func TestJoinPresence(t *testing.T) {
+	e := testsrv.Start(t, nil)
+	a, b := e.NewClient(), e.NewClient()
+	pa := a.Dial()
+	room, inv := pa.CreateRoom()
+	mark := pa.Mark()
+	pb := b.Dial()
+	if err := pb.Join(room, inv, "ua-b"); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		var s dto.RoomSnapshot
+		json.Unmarshal(pa.WaitAfter(mark, websocket.EvtRoomSnapshot, room).Payload, &s)
+		mark = pa.Mark()
+		if online(s) == 2 {
+			break
+		}
+	}
+	pa.MustCmd(websocket.CmdUserRename, "", websocket.RenamePayload{Nickname: "renamed"})
+	pa.WaitAfter(mark, websocket.EvtRoomSnapshot, room)
+	for _, ev := range pa.Events()[mark:] {
+		if ev.Type == websocket.EvtRoomsChanged {
+			t.Fatal("rooms.changed without an online change")
+		}
+	}
+}
+
+func online(s dto.RoomSnapshot) int {
+	n := 0
+	for _, m := range s.Members {
+		if m.Online {
+			n++
+		}
+	}
+	return n
+}
+
+// A member whose grace ends drops out of every member's room list count,
+// including pages not subscribed to the room.
+func TestPresenceRefreshesRoomLists(t *testing.T) {
+	e := testsrv.Start(t, nil)
+	a, b := e.NewClient(), e.NewClient()
+	pa := a.Dial()
+	room, inv := pa.CreateRoom()
+	pb := b.Dial()
+	if err := pb.Join(room, inv, "ua-b"); err != nil {
+		t.Fatal(err)
+	}
+	home := a.Dial()
+	mark := home.Mark()
+	pb.Close()
+	testsrv.Eventually(t, func() bool {
+		return e.Count(`SELECT COUNT(*) FROM members WHERE room_id = ? AND offline_since IS NOT NULL`, room) == 1
+	}, "b disconnected")
+	e.Clock.Advance(e.Cfg.MemberGracePeriod)
+	e.Hub.CheckRoom(room)
+	home.WaitAfter(mark, websocket.EvtRoomsChanged, "")
+	var list struct {
+		Rooms []dto.RoomSummary `json:"rooms"`
+	}
+	if code := a.Do("GET", "/api/room", nil, &list); code != 0 || len(list.Rooms) != 1 || list.Rooms[0].OnlineCount != 1 {
+		t.Fatalf("room list after grace: %d %+v", code, list)
 	}
 }

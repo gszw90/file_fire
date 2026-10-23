@@ -45,8 +45,21 @@ func NoStore(c *gin.Context) {
 // CheckOrigin rejects state-changing requests whose Origin is missing, "null"
 // or not in the configured origin allowlist.
 func CheckOrigin(allowed func(string) bool) gin.HandlerFunc {
+	require := RequireOrigin(allowed)
 	return func(c *gin.Context) {
-		if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead && !allowed(c.GetHeader("Origin")) {
+		if c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead {
+			c.Next()
+			return
+		}
+		require(c)
+	}
+}
+
+// RequireOrigin checks the Origin of every request, GET included; the
+// WebSocket handshake is a GET that browsers send cross-site.
+func RequireOrigin(allowed func(string) bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !allowed(c.GetHeader("Origin")) {
 			Abort(c, apperr.Err(apperr.ApiErrCodeInvalidOrigin, "请求来源无效"))
 			return
 		}
@@ -82,5 +95,5 @@ func UserOf(c *gin.Context) dto.User { return c.MustGet(userKey).(dto.User) }
 
 // Abort writes the error response and stops the handler chain.
 func Abort(c *gin.Context, err error) {
-	c.AbortWithStatusJSON(http.StatusOK, dto.Fail(err))
+	c.AbortWithStatusJSON(http.StatusOK, dto.Fail(apperr.ForClient(err)))
 }

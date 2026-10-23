@@ -33,7 +33,7 @@ func provideDB(files *storage.Files) (*gorm.DB, func(), error) {
 
 // provideHub runs startup recovery; cleanup waits for upload writers.
 func provideHub(cfg config.Config, r *repo.Repos, files *storage.Files, opt websocket.Options) (*websocket.Hub, func(), error) {
-	h, err := websocket.New(cfg, r, files, opt)
+	h, err := websocket.NewHub(cfg, r, files, opt)
 	if err != nil {
 		return nil, nil, err
 	}

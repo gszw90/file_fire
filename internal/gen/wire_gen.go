@@ -56,7 +56,7 @@ func NewApp(cfg config.Config, opt websocket.Options, web fs.FS) (*app.App, func
 		return nil, nil, err
 	}
 	identityService := service.NewIdentityService(hub, userRepo)
-	roomService := service.NewRoomService(hub, roomRepo, invitationRepo)
+	roomService := service.NewRoomService(hub, roomRepo)
 	messageService := service.NewMessageService(hub, messageRepo)
 	uploadService := service.NewUploadService(hub, messageRepo, files, opt)
 	attachmentService := service.NewAttachmentService(hub, attachmentRepo, files)

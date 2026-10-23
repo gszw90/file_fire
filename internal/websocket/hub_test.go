@@ -3,14 +3,189 @@ package websocket_test
 import (
 	"bytes"
 	"encoding/json"
-	apperr "file_fire/internal/errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"file_fire/internal/dto"
+	apperr "file_fire/internal/errors"
 	"file_fire/internal/testsrv"
 )
+
+func TestMessage(t *testing.T) {
+	e := testsrv.Start(t, nil)
+	a, b := e.NewClient(), e.NewClient()
+	pa := a.Dial()
+	room, inv := pa.CreateRoom()
+	pb := b.Dial()
+	if err := pb.Join(room, inv, "ua-b"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := pa.Send(room, "blank", " \n\t "); err == nil || err.Code != apperr.ApiErrCodeInvalidRequest {
+		t.Fatalf("blank text: %v", err)
+	}
+	exact := "第一行\n" + strings.Repeat("字", 10_000-8) + "\n  x"
+	m, err := pa.Send(room, "exact", exact)
+	if err != nil || m.Text != exact || m.Seq != 1 {
+		t.Fatalf("10000 code points: %v %d", err, m.Seq)
+	}
+	if _, err := pa.Send(room, "over", exact+"a"); err == nil || err.Code != apperr.ApiErrCodeTextTooLong {
+		t.Fatalf("10001 code points: %v", err)
+	}
+	// Same key resend returns the original; different text conflicts.
+	again, err := pa.Send(room, "exact", exact)
+	if err != nil || again.ID != m.ID || again.Seq != 1 {
+		t.Fatalf("resend: %v %+v", err, again)
+	}
+	if _, err := pa.Send(room, "exact", "other"); err == nil || err.Code != apperr.ApiErrCodeIdempotencyConflict {
+		t.Fatalf("conflict: %v", err)
+	}
+	// Rejected sends consumed no seq.
+	m2, _ := pa.Send(room, "next", "hi")
+	if m2.Seq != 2 || e.Count(`SELECT COUNT(*) FROM messages WHERE room_id = ?`, room) != 2 {
+		t.Fatalf("seq after rejects: %d", m2.Seq)
+	}
+	// The other member receives the server event with the same id.
+	got := pb.Wait("message.created", room)
+	var ev struct {
+		Message dto.ChatMessage `json:"message"`
+	}
+	json.Unmarshal(got.Payload, &ev)
+	if ev.Message.ID != m.ID || ev.Message.Sender.UserID != a.UserID || ev.Message.Sender.Nickname != a.Nick {
+		t.Fatalf("broadcast: %+v", ev.Message)
+	}
+
+	// Subscribing while messages are committed concurrently leaves no gap:
+	// every seq after the first snapshot's last_message_seq arrives live.
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for i := range 60 {
+			pa.Send(room, "c"+string(rune('A'+i%26))+string(rune('a'+i/26)), "concurrent")
+		}
+	})
+	pc := b.Dial()
+	pc.MustCmd("room.resume", room, map[string]any{})
+	wg.Wait()
+	last := int64(e.Count(`SELECT last_message_seq FROM rooms WHERE id = ?`, room))
+	first := int64(-1)
+	seen := map[int64]bool{}
+	testsrv.Eventually(t, func() bool {
+		first, seen = -1, map[int64]bool{}
+		for _, ev := range pc.Events() {
+			switch ev.Type {
+			case "room.snapshot":
+				if first < 0 {
+					var s dto.RoomSnapshot
+					json.Unmarshal(ev.Payload, &s)
+					first = s.LastMessageSeq
+				}
+			case "message.created":
+				var v struct {
+					Message dto.ChatMessage `json:"message"`
+				}
+				json.Unmarshal(ev.Payload, &v)
+				seen[v.Message.Seq] = true
+			}
+		}
+		return seen[last]
+	}, "last message delivered")
+	for s := first + 1; s <= last; s++ {
+		if !seen[s] {
+			t.Fatalf("gap at seq %d (first=%d last=%d)", s, first, last)
+		}
+	}
+}
+
+func TestInvitation(t *testing.T) {
+	e := testsrv.Start(t, nil)
+	a, b, c := e.NewClient(), e.NewClient(), e.NewClient()
+	pa := a.Dial()
+	room, inv1 := pa.CreateRoom()
+
+	// Two identities race for one link: exactly one joins.
+	pb, pc := b.Dial(), c.Dial()
+	var wg sync.WaitGroup
+	errs := make([]*apperr.APIError, 2)
+	for i, p := range []*testsrv.Page{pb, pc} {
+		wg.Go(func() { errs[i] = p.Join(room, inv1, "ua-"+string(rune('b'+i))) })
+	}
+	wg.Wait()
+	winner, loser := pb, c
+	switch {
+	case errs[0] == nil && errs[1] != nil && errs[1].Code == apperr.ApiErrCodeInviteUsed:
+	case errs[1] == nil && errs[0] != nil && errs[0].Code == apperr.ApiErrCodeInviteUsed:
+		winner, loser = pc, b
+	default:
+		t.Fatalf("race result: %v %v", errs[0], errs[1])
+	}
+	if n := e.Count(`SELECT COUNT(*) FROM members WHERE room_id = ?`, room); n != 2 {
+		t.Fatalf("members %d", n)
+	}
+
+	// Unknown secret → invalid_invite, nothing consumed.
+	if err := loser.Dial().Join(room, "x#invite=bogus", "ua"); err == nil || err.Code != apperr.ApiErrCodeInvalidInvite {
+		t.Fatalf("bogus invite: %v", err)
+	}
+
+	// A second, independent link admits the next person.
+	inv2 := a.Invite(room)
+	if inv2 == inv1 {
+		t.Fatal("invites must differ")
+	}
+	// An existing member opening a fresh link only resumes; nothing consumed.
+	if err := pa.Join(room, inv2, "ua-a"); err != nil {
+		t.Fatalf("member rejoin: %v", err)
+	}
+	if n := e.Count(`SELECT COUNT(*) FROM invitations WHERE consumed_by IS NOT NULL`); n != 1 {
+		t.Fatalf("consumed %d", n)
+	}
+	// Invalid device data fails before anything is consumed.
+	pl := loser.Dial()
+	if _, err := pl.Cmd("room.join", room, map[string]any{"invite_secret": testsrv.Secret(inv2), "device_id": ""}); err == nil || err.Code != apperr.ApiErrCodeInvalidRequest {
+		t.Fatalf("bad device: %v", err)
+	}
+	if err := pl.Join(room, inv2, "ua-loser"); err != nil {
+		t.Fatalf("second invite: %v", err)
+	}
+
+	// A banned identity's attempt does not consume the link.
+	d := e.NewClient()
+	pd := d.Dial()
+	if err := pd.Join(room, a.Invite(room), "ua-d"); err != nil {
+		t.Fatal(err)
+	}
+	pa.MustCmd("member.kick", room, map[string]any{"user_id": d.UserID})
+	inv3 := a.Invite(room)
+	if err := d.Dial().Join(room, inv3, "ua-d2"); err == nil || err.Code != apperr.ApiErrCodeBanned || err.RetryAt == nil {
+		t.Fatalf("banned join: %v", err)
+	}
+	f := e.NewClient()
+	if err := f.Dial().Join(room, inv3, "ua-f"); err != nil {
+		t.Fatalf("link must survive a banned attempt: %v", err)
+	}
+
+	// After leaving, the used link cannot be reused, also across restarts.
+	winner.MustCmd("room.leave", room, map[string]any{})
+	leaver := b
+	if winner == pc {
+		leaver = c
+	}
+	if err := leaver.Dial().Join(room, inv1, "ua-again"); err == nil || err.Code != apperr.ApiErrCodeInviteUsed {
+		t.Fatalf("reuse after leave: %v", err)
+	}
+	e.Restart(nil)
+	g := e.NewClient()
+	if err := g.Dial().Join(room, inv1, "ua-g"); err == nil || err.Code != apperr.ApiErrCodeInviteUsed {
+		t.Fatalf("reuse after restart: %v", err)
+	}
+	if n := e.Count(`SELECT COUNT(*) FROM invitations WHERE secret_hash = ?`, testsrv.Secret(inv1)); n != 0 {
+		t.Fatal("plaintext invite secret stored")
+	}
+}
 
 func TestOwner(t *testing.T) {
 	e := testsrv.Start(t, nil)
@@ -18,8 +193,8 @@ func TestOwner(t *testing.T) {
 	pa := a.Dial()
 	room, inv := pa.CreateRoom()
 	pb, pc := b.Dial(), c.Dial()
-	pb.Join(room, inv, "ua-b")
-	pc.Join(room, a.Invite(room), "ua-c")
+	pb.MustJoin(room, inv, "ua-b")
+	pc.MustJoin(room, a.Invite(room), "ua-c")
 
 	for _, cmd := range []string{"member.kick", "owner.transfer"} {
 		if _, err := pb.Cmd(cmd, room, map[string]any{"user_id": c.UserID}); err == nil || err.Code != apperr.ApiErrCodeForbidden {
@@ -34,8 +209,8 @@ func TestOwner(t *testing.T) {
 	testsrv.Eventually(t, func() bool {
 		return e.Count(`SELECT COUNT(*) FROM members WHERE user_id = ? AND offline_since IS NOT NULL`, c.UserID) == 1
 	}, "c offline")
-	if _, err := pa.Cmd("owner.transfer", room, map[string]any{"user_id": c.UserID}); err == nil {
-		t.Fatal("transfer to member in grace accepted")
+	if _, err := pa.Cmd("owner.transfer", room, map[string]any{"user_id": c.UserID}); err == nil || err.Code != apperr.ApiErrCodeForbidden {
+		t.Fatalf("transfer to member in grace: %v", err)
 	}
 	if _, err := pa.Cmd("owner.transfer", room, map[string]any{"user_id": a.UserID}); err == nil {
 		t.Fatal("transfer to self accepted")
@@ -100,6 +275,12 @@ func TestBan(t *testing.T) {
 	if err := c.Dial().Join(room, a.Invite(room), "device-B"); err == nil || err.Code != apperr.ApiErrCodeBanned || err.RetryAt == nil {
 		t.Fatalf("same device: %v", err)
 	}
+	// A missing or over-long device id is rejected before any ban lookup.
+	for _, dev := range []string{"", strings.Repeat("x", 65)} {
+		if err := e.NewClient().Dial().Join(room, a.Invite(room), dev); err == nil || err.Code != apperr.ApiErrCodeInvalidRequest {
+			t.Fatalf("device id %q: %v", dev, err)
+		}
+	}
 	// Same IP (all clients are 127.0.0.1) but different identity and device: allowed.
 	d := e.NewClient()
 	if err := d.Dial().Join(room, a.Invite(room), "device-D"); err != nil {
@@ -112,6 +293,10 @@ func TestBan(t *testing.T) {
 	if err := b.Dial().Join(room, a.Invite(room), "device-new"); err == nil || err.Code != apperr.ApiErrCodeBanned {
 		t.Fatalf("after restart: %v", err)
 	}
+	// The device key survives restart, so the device hash still matches.
+	if err := e.NewClient().Dial().Join(room, a.Invite(room), "device-B"); err == nil || err.Code != apperr.ApiErrCodeBanned {
+		t.Fatalf("same device after restart: %v", err)
+	}
 	e.Clock.Advance(time.Hour)
 	e.Hub.Sweep()
 	if n := e.Count(`SELECT COUNT(*) FROM bans`); n != 0 {
@@ -120,12 +305,12 @@ func TestBan(t *testing.T) {
 	if err := b.Dial().Join(room, a.Invite(room), "device-B"); err != nil {
 		t.Fatalf("after expiry: %v", err)
 	}
-	// Raw device traits are never stored.
+	// Raw device ids are never stored.
 	raw, _ := os.ReadFile(filepath.Join(e.Cfg.DataDir, "store.sqlite"))
 	wal, _ := os.ReadFile(filepath.Join(e.Cfg.DataDir, "store.sqlite-wal"))
 	for _, blob := range [][]byte{raw, wal} {
-		if bytes.Contains(blob, []byte("device-B")) || bytes.Contains(blob, []byte("Asia/Shanghai")) {
-			t.Fatal("raw device traits persisted")
+		if bytes.Contains(blob, []byte("device-B")) {
+			t.Fatal("raw device id persisted")
 		}
 	}
 }
@@ -138,7 +323,7 @@ func TestBanWithoutDeviceHash(t *testing.T) {
 	pb := b.Dial()
 	room, inv := pb.CreateRoom() // b has no device hash
 	pa := a.Dial()
-	pa.Join(room, inv, "device-A")
+	pa.MustJoin(room, inv, "device-A")
 	pb.MustCmd("owner.transfer", room, map[string]any{"user_id": a.UserID})
 	pa.MustCmd("member.kick", room, map[string]any{"user_id": b.UserID})
 	if n := e.Count(`SELECT COUNT(*) FROM bans WHERE device_hash IS NULL`); n != 1 {
@@ -155,7 +340,7 @@ func TestDissolve(t *testing.T) {
 	pa := a.Dial()
 	room, inv := pa.CreateRoom()
 	pb := b.Dial()
-	pb.Join(room, inv, "ua-b")
+	pb.MustJoin(room, inv, "ua-b")
 	att := pb.Upload(room, "f", "f.txt", []byte("data")).Message.Attachment
 	pa.MustCmd("room.dissolve", room, map[string]any{})
 	for _, p := range []*testsrv.Page{pa, pb} {
@@ -193,7 +378,7 @@ func TestRenameRoom(t *testing.T) {
 	pa := a.Dial()
 	room, inv := pa.CreateRoom()
 	pb := b.Dial()
-	pb.Join(room, inv, "ua-b")
+	pb.MustJoin(room, inv, "ua-b")
 
 	if _, err := pb.Cmd("room.rename", room, map[string]any{"name": "x"}); err == nil || err.Code != apperr.ApiErrCodeForbidden {
 		t.Fatalf("member rename: %v", err)

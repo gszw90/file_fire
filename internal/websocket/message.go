@@ -1,21 +1,16 @@
 package websocket
 
-// message.go defines the WebSocket wire protocol in one place: the envelope
-// every frame uses in both directions, every message type and its payload.
+// message.go is the wire protocol. Every frame:
 //
 //	{"v":1,"type":"<type>","request_id":"<id>","room_id":"<id>","payload":{...}}
 //
-// Client → server frames are commands (Cmd*). Each carries a request_id and
-// is answered with command.ack or command.error echoing it. Server → client
-// frames are events (Evt*) and carry no request_id. room_id is set whenever
-// the frame concerns one room.
-//
-// Chat content of every kind (text, image, file, system notice) travels as
-// message.created; ChatMessage.Kind (model.KindText/Image/File/System) tells
-// them apart. Images and files are uploaded over HTTP and announced here.
+// Commands (Cmd*) carry request_id and get command.ack or command.error
+// echoing it. Events (Evt*) carry none. All chat content, attachments
+// included, arrives as message.created; ChatMessage.Kind tells them apart.
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"file_fire/internal/dto"
@@ -44,8 +39,6 @@ const (
 	EvtCommandError    = "command.error"    // apperr.APIError
 	EvtMessageCreated  = "message.created"  // MessagePayload (text/image/file/system)
 	EvtRoomSnapshot    = "room.snapshot"    // dto.RoomSnapshot, personalized per user
-	EvtRoomPresence    = "room.presence"    // PresencePayload, sent when the online set changes
-	EvtMemberJoined    = "member.joined"    // MemberJoinedPayload
 	EvtMemberRemoved   = "member.removed"   // MemberRemovedPayload, to the removed user's pages
 	EvtRoomDestroyed   = "room.destroyed"   // RoomDestroyedPayload
 	EvtRoomsChanged    = "rooms.changed"    // empty; refetch GET /api/rooms
@@ -86,7 +79,7 @@ type NominatePayload struct {
 // VotePayload: candidate_id must be present, an id or explicit null (abstain).
 type VotePayload struct {
 	ElectionID  string          `json:"election_id"`
-	Round       *int            `json:"round"`
+	Round       int             `json:"round"`
 	CandidateID json.RawMessage `json:"candidate_id"`
 }
 
@@ -108,16 +101,6 @@ type MessagePayload struct {
 	Message dto.ChatMessage `json:"message"`
 }
 
-// PresencePayload lists members shown online (connected or within grace).
-type PresencePayload struct {
-	OnlineCount   int      `json:"online_count"`
-	OnlineUserIDs []string `json:"online_user_ids"`
-}
-
-type MemberJoinedPayload struct {
-	User dto.User `json:"user"`
-}
-
 type MemberRemovedPayload struct {
 	Reason  string     `json:"reason"` // left | kicked
 	RetryAt *time.Time `json:"retry_at"`
@@ -128,11 +111,10 @@ type RoomDestroyedPayload struct {
 }
 
 // event encodes an envelope once; the bytes are shared by all recipients.
-func event(typ, roomID, requestID string, payload any) []byte {
+func event(typ, roomID, requestID string, payload any) ([]byte, error) {
 	p, err := json.Marshal(payload)
 	if err != nil {
-		panic(err) // payloads are server-built types
+		return nil, fmt.Errorf("encode %s payload: %w", typ, err)
 	}
-	b, _ := json.Marshal(dto.Envelope{V: 1, Type: typ, RequestID: requestID, RoomID: roomID, Payload: p})
-	return b
+	return json.Marshal(dto.Envelope{V: 1, Type: typ, RequestID: requestID, RoomID: roomID, Payload: p})
 }
