@@ -23,8 +23,8 @@ func TestRestart(t *testing.T) {
 	electing, _ := pa.CreateRoom() // election running
 	doomed, _ := pa.CreateRoom()   // destroying
 	pb := b.Dial()
-	pb.Join(busy, inv, "ua-b")
-	pb.Join(electing, a.Invite(electing), "ua-b")
+	pb.MustJoin(busy, inv, "ua-b")
+	pb.MustJoin(electing, a.Invite(electing), "ua-b")
 	m, _ := pa.Send(busy, "keep", "survives restart")
 	att := pa.Upload(busy, "file", "f.bin", []byte("content")).Message.Attachment
 	// Empty room: everyone left; remember its empty_since.

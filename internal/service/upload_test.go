@@ -35,7 +35,7 @@ func setupUpload(t *testing.T, mod func(*config.Config)) *upEnv {
 	if err := u.pb.Join(u.room, inv, "ua-b"); err != nil {
 		t.Fatal(err)
 	}
-	u.pb.Join(u.alt, inv2, "ua-b")
+	u.pb.MustJoin(u.alt, inv2, "ua-b")
 	return u
 }
 

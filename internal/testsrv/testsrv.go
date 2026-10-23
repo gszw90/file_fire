@@ -411,6 +411,14 @@ func (p *Page) Join(room, inviteURL, device string) *apperr.APIError {
 	return err
 }
 
+// MustJoin is Join for setup steps; a failed join would surface later as an
+// unrelated assertion.
+func (p *Page) MustJoin(room, inviteURL, device string) {
+	if err := p.Join(room, inviteURL, device); err != nil {
+		p.c.e.T.Fatalf("join: %v", err)
+	}
+}
+
 // Invite creates a new one-time invite over HTTP.
 func (c *Client) Invite(room string) string {
 	var r struct {

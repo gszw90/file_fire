@@ -17,7 +17,7 @@ func TestCapacity(t *testing.T) {
 	pa := a.Dial()
 	room, inv := pa.CreateRoom()
 	pb := b.Dial()
-	pb.Join(room, inv, "ua-b")
+	pb.MustJoin(room, inv, "ua-b")
 
 	// Single file: equal allowed, one more byte rejected before transfer.
 	pa.Upload(room, "f10", "ten.bin", make([]byte, 10))
