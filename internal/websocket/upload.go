@@ -101,7 +101,7 @@ type ItemUpload struct {
 // Finish ends the stream (ferr: receive failure). Membership and cancellation
 // are rechecked under the room lock: the body was read without it. commit
 // reports existing if an earlier attempt already published the item.
-func (u *ItemUpload) Finish(ferr *apperr.APIError, path string, commit func() (msg dto.ChatMessage, existing bool, err error)) (dto.UploadItem, error) {
+func (u *ItemUpload) Finish(ctx context.Context, ferr *apperr.APIError, path string, commit func() (msg dto.ChatMessage, existing bool, err error)) (dto.UploadItem, error) {
 	h, rt, it, a := u.h, u.rt, u.it, u.a
 	defer rt.writers.Done()
 	rt.mu.Lock()
@@ -125,7 +125,7 @@ func (u *ItemUpload) Finish(ferr *apperr.APIError, path string, commit func() (m
 		h.Discard(path)
 		return finish(apperr.Err(apperr.ApiErrCodeInvalidConnection, "上传已取消"))
 	}
-	if _, err := rt.requireMember(u.UserID); err != nil {
+	if _, err := rt.requireMember(ctx, u.UserID); err != nil {
 		h.Discard(path)
 		return finish(apperr.AsAPIError(err))
 	}
@@ -142,7 +142,7 @@ func (u *ItemUpload) Finish(ferr *apperr.APIError, path string, commit func() (m
 		return it.UploadItem, nil
 	}
 	rt.broadcast(h.encode(EvtMessageCreated, rt.id, MessagePayload{Message: msg}))
-	rt.broadcastSnapshot()
+	rt.broadcastSnapshot(ctx)
 	return it.UploadItem, nil
 }
 

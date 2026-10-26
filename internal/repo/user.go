@@ -1,33 +1,36 @@
 package repo
 
 import (
+	"context"
 	"file_fire/internal/model"
 
 	"gorm.io/gorm"
 )
 
-type UserRepo struct{ *BaseRepo[*model.User] }
+type UserRepo struct{ *BaseRepo[model.User] }
 
 func NewUserRepo(db *gorm.DB) *UserRepo {
 	return &UserRepo{
-		BaseRepo: NewBaseRepo[*model.User](db),
+		BaseRepo: NewBaseRepo[model.User](db),
 	}
 }
 
-func (r UserRepo) ByCredentialHash(hash string) (*model.User, error) {
-	return first[model.User](r.db.Where("credential_hash = ?", hash))
+func (r UserRepo) ByCredentialHash(ctx context.Context, hash string) (*model.User, error) {
+	return first[model.User](ctx, r.GetDB(ctx).Where("credential_hash = ?", hash))
 }
 
-func (r UserRepo) ByID(id string) (*model.User, error) {
-	return first[model.User](r.db.Where("id = ?", id))
+func (r UserRepo) ByID(ctx context.Context, id string) (*model.User, error) {
+	return first[model.User](ctx, r.GetDB(ctx).Where("id = ?", id))
 }
 
-func (r UserRepo) Create(u *model.User) error { return wrap(r.db.Create(u)) }
-
-func (r UserRepo) SetNickname(id, nickname string) error {
-	return wrap(r.db.Model(&model.User{}).Where("id = ?", id).Update("nickname", nickname))
+func (r UserRepo) Create(ctx context.Context, u *model.User) error {
+	return wrap(r.GetDB(ctx).Create(u))
 }
 
-func (r UserRepo) SetDeviceHash(id, hash string) error {
-	return wrap(r.db.Model(&model.User{}).Where("id = ?", id).Update("device_hash", hash))
+func (r UserRepo) SetNickname(ctx context.Context, id, nickname string) error {
+	return wrap(r.GetDB(ctx).Where("id = ?", id).Update("nickname", nickname))
+}
+
+func (r UserRepo) SetDeviceHash(ctx context.Context, id, hash string) error {
+	return wrap(r.GetDB(ctx).Where("id = ?", id).Update("device_hash", hash))
 }

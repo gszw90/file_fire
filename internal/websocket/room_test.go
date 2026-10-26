@@ -52,7 +52,7 @@ func newElRoom(t *testing.T, n int) *elRoom {
 
 func (r *elRoom) advance(d time.Duration) {
 	r.e.Clock.Advance(d)
-	r.e.Hub.CheckRoom(r.room)
+	r.e.Hub.CheckRoom(r.t.Context(), r.room)
 }
 
 // waitEl waits until page i's latest snapshot election satisfies ok.
@@ -429,13 +429,13 @@ func TestDestroy(t *testing.T) {
 		return e.Count(`SELECT COUNT(*) FROM members WHERE room_id = ? AND offline_since IS NULL`, room) == 0
 	}, "all disconnected")
 	// Not empty while members are within grace.
-	e.Hub.CheckRoom(room)
+	e.Hub.CheckRoom(t.Context(), room)
 	if e.EmptySince(room) != "" {
 		t.Fatal("empty during grace")
 	}
 	disconnect := e.Clock.Now()
 	e.Clock.Advance(e.Cfg.MemberGracePeriod + 5*time.Second)
-	e.Hub.CheckRoom(room)
+	e.Hub.CheckRoom(t.Context(), room)
 	es := e.EmptySince(room)
 	if es != disconnect.Add(e.Cfg.MemberGracePeriod).UTC().Format("2006-01-02T15:04:05.000Z07:00") {
 		t.Fatalf("empty_since %q should be the grace end", es)
@@ -458,7 +458,7 @@ func TestDestroy(t *testing.T) {
 		return e.Count(`SELECT COUNT(*) FROM members WHERE room_id = ? AND offline_since IS NULL`, room) == 0
 	}, "offline again")
 	e.Clock.Advance(e.Cfg.MemberGracePeriod)
-	e.Hub.CheckRoom(room)
+	e.Hub.CheckRoom(t.Context(), room)
 	// Expired: access is refused immediately even before the sweeper runs.
 	inv2 := a.Invite(room)
 	e.Clock.Advance(e.Cfg.EmptyRetention)
@@ -493,9 +493,9 @@ func TestDestroyCleanupFailure(t *testing.T) {
 	if st := a.Do("GET", att.DownloadPath, nil, nil); st != int(apperr.ApiErrCodeRoomDestroyed) {
 		t.Fatalf("access during failed cleanup: %d", st)
 	}
-	e.Hub.Sweep() // still failing: no harm
+	e.Hub.Sweep(t.Context()) // still failing: no harm
 	os.Chmod(dir, 0o700)
-	e.Hub.Sweep()
+	e.Hub.Sweep(t.Context())
 	testsrv.Eventually(t, func() bool { return e.Count(`SELECT COUNT(*) FROM rooms WHERE id = ?`, room) == 0 }, "retried cleanup")
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatal("directory left")
@@ -559,7 +559,7 @@ func TestPresenceRefreshesRoomLists(t *testing.T) {
 		return e.Count(`SELECT COUNT(*) FROM members WHERE room_id = ? AND offline_since IS NOT NULL`, room) == 1
 	}, "b disconnected")
 	e.Clock.Advance(e.Cfg.MemberGracePeriod)
-	e.Hub.CheckRoom(room)
+	e.Hub.CheckRoom(t.Context(), room)
 	home.WaitAfter(mark, websocket.EvtRoomsChanged, "")
 	var list struct {
 		Rooms []dto.RoomSummary `json:"rooms"`

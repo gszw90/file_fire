@@ -29,7 +29,7 @@ func (h *MessageHandler) History(c *gin.Context) {
 		fail(c, apperr.ErrInvalid("需要且只能使用一种游标"))
 		return
 	}
-	page, err := h.svc.History(middleware.UserOf(c).UserID, req.RoomID,
+	page, err := h.svc.History(c.Request.Context(), middleware.UserOf(c).UserID, req.RoomID,
 		dto.HistoryQuery{Before: req.BeforeSeq, After: req.AfterSeq, Around: req.AroundSeq, Limit: req.Limit})
 	if err != nil {
 		fail(c, err)
@@ -43,7 +43,7 @@ func (h *MessageHandler) Search(c *gin.Context) {
 	if !bindRequest(c, &req, false) {
 		return
 	}
-	page, err := h.svc.Search(middleware.UserOf(c).UserID, req.RoomID, req.Q, req.Cursor, req.Limit)
+	page, err := h.svc.Search(c.Request.Context(), middleware.UserOf(c).UserID, req)
 	if err != nil {
 		fail(c, err)
 		return

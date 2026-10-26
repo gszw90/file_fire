@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"image"
 	_ "image/gif"
@@ -17,6 +18,8 @@ import (
 	"file_fire/internal/repo"
 	"file_fire/internal/storage"
 	"file_fire/internal/websocket"
+
+	"gorm.io/gorm"
 )
 
 const (
@@ -46,7 +49,7 @@ func validFileName(n string) bool {
 // CreateBatch takes the user+room upload lock for the caller's connection.
 // Replaying the same submission on the same connection returns the original
 // batch (created=false). Items already sent earlier come back succeeded.
-func (s *UploadService) CreateBatch(userID, roomID string, req dto.BatchRequest) (dto.UploadBatch, bool, error) {
+func (s *UploadService) CreateBatch(ctx context.Context, userID, roomID string, req dto.BatchRequest) (dto.UploadBatch, bool, error) {
 	if !websocket.ValidClientID(req.SubmissionID) || len(req.Items) < 1 || len(req.Items) > maxBatchItems {
 		return dto.UploadBatch{}, false, apperr.ErrInvalid("批次需包含 1-100 个附件")
 	}
@@ -57,11 +60,11 @@ func (s *UploadService) CreateBatch(userID, roomID string, req dto.BatchRequest)
 		}
 		seen[it.ClientMessageID] = true
 	}
-	return s.hub.CreateBatch(userID, roomID, req.ConnectionID, req.SubmissionID, func() ([]dto.UploadItem, error) {
+	return s.hub.CreateBatch(ctx, userID, roomID, req, func() ([]dto.UploadItem, error) {
 		items := make([]dto.UploadItem, 0, len(req.Items))
 		for _, r := range req.Items {
 			it := dto.UploadItem{UploadID: model.NewID(), ClientMessageID: r.ClientMessageID, Name: r.Name, SizeBytes: r.SizeBytes, Status: dto.ItemPending}
-			prev, err := s.messages.FindByClientID(roomID, userID, r.ClientMessageID)
+			prev, err := s.messages.FindByClientID(ctx, roomID, userID, r.ClientMessageID)
 			switch {
 			case err != nil:
 				return nil, err
@@ -79,36 +82,36 @@ func (s *UploadService) CreateBatch(userID, roomID string, req dto.BatchRequest)
 }
 
 // GetBatch returns the batch state, used when an item result is uncertain.
-func (s *UploadService) GetBatch(userID, roomID, batchID string) (dto.UploadBatch, error) {
-	return s.hub.GetBatch(userID, roomID, batchID)
+func (s *UploadService) GetBatch(ctx context.Context, userID, roomID, batchID string) (dto.UploadBatch, error) {
+	return s.hub.GetBatch(ctx, userID, roomID, batchID)
 }
 
 // CompleteBatch ends the batch and releases the lock (idempotent).
-func (s *UploadService) CompleteBatch(userID, roomID, batchID string) error {
-	return s.hub.CompleteBatch(userID, roomID, batchID)
+func (s *UploadService) CompleteBatch(ctx context.Context, userID, roomID, batchID string) error {
+	return s.hub.CompleteBatch(ctx, userID, roomID, batchID)
 }
 
 // BeginItem checks the item may stream now and reserves its declared size.
 // done is set instead of up when the item already succeeded. declared is the
 // Content-Length or -1. up.Ctx is done when the upload is canceled; the caller
 // must then unblock the body read. ReceiveItem must follow a non-nil up.
-func (s *UploadService) BeginItem(userID, roomID, batchID, uploadID string, declared int64) (up *websocket.ItemUpload, done *dto.UploadItem, err error) {
-	return s.hub.BeginItem(userID, roomID, batchID, uploadID, declared)
+func (s *UploadService) BeginItem(ctx context.Context, userID string, req dto.PutItemRequest, declared int64) (up *websocket.ItemUpload, done *dto.UploadItem, err error) {
+	return s.hub.BeginItem(ctx, userID, req, declared)
 }
 
 // ReceiveItem streams the body of an item started by BeginItem. The body is
 // written to a temp file outside the room lock, synced and renamed into place,
 // and only then — after re-checking the batch, the connection and membership —
 // the attachment and its message are committed.
-func (s *UploadService) ReceiveItem(up *websocket.ItemUpload, body io.Reader) (dto.UploadItem, error) {
+func (s *UploadService) ReceiveItem(ctx context.Context, up *websocket.ItemUpload, body io.Reader) (dto.UploadItem, error) {
 	userID, roomID := up.UserID, up.RoomID
 	attID := model.NewID()
 	media, previewable, ferr := s.receiveFile(roomID, attID, body, up.Size)
 	if ferr == nil && s.afterPublishRename != nil {
 		s.afterPublishRename()
 	}
-	return up.Finish(ferr, storage.AttachmentPath(roomID, attID), func() (dto.ChatMessage, bool, error) {
-		me, err := s.hub.User(userID)
+	return up.Finish(ctx, ferr, storage.AttachmentPath(roomID, attID), func() (dto.ChatMessage, bool, error) {
+		me, err := s.hub.User(ctx, userID)
 		if err != nil {
 			return dto.ChatMessage{}, false, err
 		}
@@ -123,18 +126,18 @@ func (s *UploadService) ReceiveItem(up *websocket.ItemUpload, body io.Reader) (d
 			SenderUserID: userID, SenderNickname: me.Nickname, AttachmentID: attID,
 			ClientMessageID: up.ClientMessageID, SubmissionID: up.SubmissionID, Attachment: att}
 		var existing *model.Message
-		err = s.hub.InTx(func(tx *repo.Repos) error {
+		err = s.messages.Transaction(ctx, func(tx *gorm.DB) error {
 			var err error
-			if existing, err = tx.Message.FindByClientID(roomID, userID, up.ClientMessageID); err != nil || existing != nil {
+			if existing, err = repo.NewMessageRepo(tx).FindByClientID(ctx, roomID, userID, up.ClientMessageID); err != nil || existing != nil {
 				return err
 			}
-			if err := tx.Attachment.Create(att); err != nil {
+			if err := repo.NewAttachmentRepo(tx).Create(ctx, att); err != nil {
 				return err
 			}
-			if err := tx.Message.Insert(&m); err != nil {
+			if err := s.messages.InsertTx(ctx, tx, &m); err != nil {
 				return err
 			}
-			return tx.Room.AddUsedBytes(roomID, up.Size)
+			return repo.NewRoomRepo(tx).AddUsedBytes(ctx, roomID, up.Size)
 		})
 		if err != nil {
 			return dto.ChatMessage{}, false, err

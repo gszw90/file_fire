@@ -3,6 +3,7 @@
 package middleware
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"time"
@@ -78,9 +79,9 @@ func Credential(r *http.Request) string {
 const userKey = "file_fire.user"
 
 // RequireUser resolves the operator from the identity cookie only.
-func RequireUser(identify func(credential string) (dto.User, error)) gin.HandlerFunc {
+func RequireUser(identify func(ctx context.Context, credential string) (dto.User, error)) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		u, err := identify(Credential(c.Request))
+		u, err := identify(c.Request.Context(), Credential(c.Request))
 		if err != nil {
 			Abort(c, err)
 			return

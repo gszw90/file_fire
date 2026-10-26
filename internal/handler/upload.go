@@ -21,7 +21,7 @@ func (h *UploadHandler) CreateBatch(c *gin.Context) {
 	if !bindRequest(c, &req, true) {
 		return
 	}
-	b, _, err := h.svc.CreateBatch(middleware.UserOf(c).UserID, req.RoomID, req.BatchRequest)
+	b, _, err := h.svc.CreateBatch(c.Request.Context(), middleware.UserOf(c).UserID, req.RoomID, req.BatchRequest)
 	if err != nil {
 		fail(c, err)
 		return
@@ -34,7 +34,7 @@ func (h *UploadHandler) GetBatch(c *gin.Context) {
 	if !bindRequest(c, &req, false) {
 		return
 	}
-	b, err := h.svc.GetBatch(middleware.UserOf(c).UserID, req.RoomID, req.BatchID)
+	b, err := h.svc.GetBatch(c.Request.Context(), middleware.UserOf(c).UserID, req.RoomID, req.BatchID)
 	if err != nil {
 		fail(c, err)
 		return
@@ -47,7 +47,7 @@ func (h *UploadHandler) CompleteBatch(c *gin.Context) {
 	if !bindRequest(c, &req, false) {
 		return
 	}
-	if err := h.svc.CompleteBatch(middleware.UserOf(c).UserID, req.RoomID, req.BatchID); err != nil {
+	if err := h.svc.CompleteBatch(c.Request.Context(), middleware.UserOf(c).UserID, req.RoomID, req.BatchID); err != nil {
 		fail(c, err)
 		return
 	}
@@ -60,7 +60,7 @@ func (h *UploadHandler) PutItem(c *gin.Context) {
 	if !bindRequest(c, &req, false) {
 		return
 	}
-	up, done, err := h.svc.BeginItem(middleware.UserOf(c).UserID, req.RoomID, req.BatchID, req.UploadID, c.Request.ContentLength)
+	up, done, err := h.svc.BeginItem(c.Request.Context(), middleware.UserOf(c).UserID, req, c.Request.ContentLength)
 	if err == nil && done != nil {
 		ok(c, done)
 		return
@@ -69,7 +69,7 @@ func (h *UploadHandler) PutItem(c *gin.Context) {
 	body := &idleReader{r: c.Request.Body, rc: http.NewResponseController(c.Writer)}
 	if err == nil {
 		stopWatch := context.AfterFunc(up.Ctx, body.stop)
-		item, err = h.svc.ReceiveItem(up, body)
+		item, err = h.svc.ReceiveItem(c.Request.Context(), up, body)
 		stopWatch()
 	}
 	if err != nil {

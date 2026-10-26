@@ -129,7 +129,7 @@ func TestRestart(t *testing.T) {
 	if err := e.TryOpen(); err != nil {
 		t.Fatal(err)
 	}
-	e.Hub.Sweep()
+	e.Hub.Sweep(t.Context())
 	testsrv.Eventually(t, func() bool { return e.Count(`SELECT COUNT(*) FROM rooms WHERE id = ?`, empty) == 0 }, "expired across downtime")
 }
 
@@ -168,8 +168,8 @@ func TestPublishRaceWithSweep(t *testing.T) {
 		done <- it
 	}()
 	<-paused
-	e.Hub.Sweep()
-	e.Hub.CheckRoom(room)
+	e.Hub.Sweep(t.Context())
+	e.Hub.CheckRoom(t.Context(), room)
 	ents, _ := os.ReadDir(filepath.Join(e.Cfg.DataDir, "rooms", room))
 	files := 0
 	for _, en := range ents {

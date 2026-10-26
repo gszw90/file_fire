@@ -25,7 +25,7 @@ func NewIdentityHandler(svc *service.IdentityService, cfg config.Config) *Identi
 // Ensure is idempotent: an existing valid cookie keeps its user; otherwise a
 // new anonymous user is created and the cookie issued.
 func (h *IdentityHandler) Ensure(c *gin.Context) {
-	u, newCred, err := h.svc.EnsureIdentity(middleware.Credential(c.Request))
+	u, newCred, err := h.svc.EnsureIdentity(c.Request.Context(), middleware.Credential(c.Request))
 	if err != nil {
 		fail(c, err)
 		return

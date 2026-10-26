@@ -19,20 +19,22 @@ func (repo *BaseRepo[T]) Transaction(ctx context.Context, fn func(tx *gorm.DB) e
 	return repo.db.WithContext(ctx).Transaction(fn)
 }
 
-func (repo *BaseRepo[T]) GetDB() *gorm.DB {
-	return repo.db.Model(new(T))
+func (repo *BaseRepo[T]) GetDB(ctx context.Context) *gorm.DB {
+	return repo.db.WithContext(ctx).Model(new(T))
 }
 
-// wrap maps a GORM failure to storage_unavailable.
+// wrap 保留底层错误，供调用方判断。
 func wrap(tx *gorm.DB) error { return tx.Error }
 
-// affected runs a write and reports how many rows it changed.
-func affected(tx *gorm.DB) (int64, error) { return tx.RowsAffected, wrap(tx) }
+// affected 保留影响行数及底层错误。
+func affected(tx *gorm.DB) (int64, error) {
+	return tx.RowsAffected, wrap(tx)
+}
 
-// first loads one row; it returns nil when there is none.
-func first[T any](q *gorm.DB) (*T, error) {
+// first 无匹配记录时返回 nil。
+func first[T any](ctx context.Context, q *gorm.DB) (*T, error) {
 	var v T
-	err := q.Take(&v).Error
+	err := q.WithContext(ctx).Take(&v).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
@@ -42,21 +44,21 @@ func first[T any](q *gorm.DB) (*T, error) {
 	return &v, nil
 }
 
-// all loads every matching row; the result is never nil.
-func all[T any](q *gorm.DB) ([]T, error) {
+// all 无匹配记录时返回空切片。
+func all[T any](ctx context.Context, q *gorm.DB) ([]T, error) {
 	out := []T{}
-	return out, wrap(q.Find(&out))
+	return out, wrap(q.WithContext(ctx).Find(&out))
 }
 
-// exists reports whether q matches any row.
-func exists(q *gorm.DB) (bool, error) {
+// exists 判断是否有匹配记录。
+func exists(ctx context.Context, q *gorm.DB) (bool, error) {
 	var n int64
-	err := q.Limit(1).Count(&n).Error
+	err := q.WithContext(ctx).Limit(1).Count(&n).Error
 	return n > 0, err
 }
 
-// column loads one string column of every matching row, never nil.
-func column(q *gorm.DB, name string) ([]string, error) {
+// column 无匹配记录时返回空切片。
+func column(ctx context.Context, q *gorm.DB, name string) ([]string, error) {
 	out := []string{}
-	return out, wrap(q.Pluck(name, &out))
+	return out, wrap(q.WithContext(ctx).Pluck(name, &out))
 }

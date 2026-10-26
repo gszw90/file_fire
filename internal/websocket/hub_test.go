@@ -298,7 +298,7 @@ func TestBan(t *testing.T) {
 		t.Fatalf("same device after restart: %v", err)
 	}
 	e.Clock.Advance(time.Hour)
-	e.Hub.Sweep()
+	e.Hub.Sweep(t.Context())
 	if n := e.Count(`SELECT COUNT(*) FROM bans`); n != 0 {
 		t.Fatal("expired ban not removed")
 	}

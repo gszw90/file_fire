@@ -1,10 +1,11 @@
 package websocket
 
-// command.go maps command types to Hub methods and validates payloads before
-// any lock is taken. The command logic itself is in hub.go.
+// command.go validates payloads before any lock is taken, then dispatches
+// room commands to Room and connection/user commands to Hub.
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"strings"
 	"time"
@@ -21,74 +22,74 @@ type Cmd struct {
 	RequestID string
 }
 
-// commands maps each client command to its Hub method. payload user_id fields
+// commands maps each client command to its handler. payload user_id fields
 // only name targets: trusting them as the operator would allow impersonation.
 var commands = map[string]struct {
 	needsRoom bool
-	run       func(h *Hub, cmd Cmd, room string, p json.RawMessage) error
+	run       func(ctx context.Context, h *Hub, cmd Cmd, room string, p json.RawMessage) error
 }{
-	CmdRoomCreate: {false, func(h *Hub, cmd Cmd, _ string, _ json.RawMessage) error {
-		return h.createRoom(cmd)
+	CmdRoomCreate: {false, func(ctx context.Context, h *Hub, cmd Cmd, _ string, _ json.RawMessage) error {
+		return h.createRoom(ctx, cmd)
 	}},
-	CmdRoomJoin: {true, func(h *Hub, cmd Cmd, room string, p json.RawMessage) error {
+	CmdRoomJoin: {true, func(ctx context.Context, h *Hub, cmd Cmd, room string, p json.RawMessage) error {
 		var v JoinPayload
 		if err := decode(p, &v); err != nil || v.InviteSecret == "" {
 			return invalid()
 		}
-		return h.join(cmd, room, v.InviteSecret, v.DeviceID)
+		return h.rooms.get(room).join(ctx, cmd, v.InviteSecret, v.DeviceID)
 	}},
-	CmdRoomResume: {true, func(h *Hub, cmd Cmd, room string, _ json.RawMessage) error {
-		return h.resume(cmd, room)
+	CmdRoomResume: {true, func(ctx context.Context, h *Hub, cmd Cmd, room string, _ json.RawMessage) error {
+		return h.rooms.get(room).resume(ctx, cmd)
 	}},
-	CmdRoomLeave: {true, func(h *Hub, cmd Cmd, room string, _ json.RawMessage) error {
-		return h.leave(cmd, room)
+	CmdRoomLeave: {true, func(ctx context.Context, h *Hub, cmd Cmd, room string, _ json.RawMessage) error {
+		return h.rooms.get(room).leave(ctx, cmd)
 	}},
-	CmdMessageSend: {true, func(h *Hub, cmd Cmd, room string, p json.RawMessage) error {
+	CmdMessageSend: {true, func(ctx context.Context, h *Hub, cmd Cmd, room string, p json.RawMessage) error {
 		var v SendTextPayload
 		if err := decode(p, &v); err != nil {
 			return invalid()
 		}
-		return h.sendText(cmd, room, v.ClientMessageID, v.SubmissionID, v.Text)
+		return h.rooms.get(room).sendText(ctx, cmd, v.ClientMessageID, v.SubmissionID, v.Text)
 	}},
-	CmdUserRename: {false, func(h *Hub, cmd Cmd, _ string, p json.RawMessage) error {
+	CmdUserRename: {false, func(ctx context.Context, h *Hub, cmd Cmd, _ string, p json.RawMessage) error {
 		var v RenamePayload
 		if err := decode(p, &v); err != nil {
 			return invalid()
 		}
-		return h.rename(cmd, v.Nickname)
+		return h.rename(ctx, cmd, v.Nickname)
 	}},
-	CmdRoomRename: {true, func(h *Hub, cmd Cmd, room string, p json.RawMessage) error {
+	CmdRoomRename: {true, func(ctx context.Context, h *Hub, cmd Cmd, room string, p json.RawMessage) error {
 		var v RoomRenamePayload
 		if err := decode(p, &v); err != nil {
 			return invalid()
 		}
-		return h.renameRoom(cmd, room, v.Name)
+		return h.rooms.get(room).renameRoom(ctx, cmd, v.Name)
 	}},
-	CmdMemberKick: {true, func(h *Hub, cmd Cmd, room string, p json.RawMessage) error {
+	CmdMemberKick: {true, func(ctx context.Context, h *Hub, cmd Cmd, room string, p json.RawMessage) error {
 		var v UserPayload
 		if err := decode(p, &v); err != nil || v.UserID == "" {
 			return invalid()
 		}
-		return h.kick(cmd, room, v.UserID)
+		return h.rooms.get(room).kick(ctx, cmd, v.UserID)
 	}},
-	CmdOwnerTransfer: {true, func(h *Hub, cmd Cmd, room string, p json.RawMessage) error {
+	CmdOwnerTransfer: {true, func(ctx context.Context, h *Hub, cmd Cmd, room string, p json.RawMessage) error {
 		var v UserPayload
 		if err := decode(p, &v); err != nil || v.UserID == "" {
 			return invalid()
 		}
-		return h.transfer(cmd, room, v.UserID)
+		return h.rooms.get(room).transfer(ctx, cmd, v.UserID)
 	}},
-	CmdRoomDissolve: {true, func(h *Hub, cmd Cmd, room string, _ json.RawMessage) error {
-		return h.dissolve(cmd, room)
+	CmdRoomDissolve: {true, func(ctx context.Context, h *Hub, cmd Cmd, room string, _ json.RawMessage) error {
+		return h.rooms.get(room).dissolve(ctx, cmd)
 	}},
-	CmdElectionNominate: {true, func(h *Hub, cmd Cmd, room string, p json.RawMessage) error {
+	CmdElectionNominate: {true, func(ctx context.Context, h *Hub, cmd Cmd, room string, p json.RawMessage) error {
 		var v NominatePayload
 		if err := decode(p, &v); err != nil || v.ElectionID == "" {
 			return invalid()
 		}
-		return h.nominate(cmd, room, v.ElectionID)
+		return h.rooms.get(room).nominate(ctx, cmd, v.ElectionID)
 	}},
-	CmdElectionVote: {true, func(h *Hub, cmd Cmd, room string, p json.RawMessage) error {
+	CmdElectionVote: {true, func(ctx context.Context, h *Hub, cmd Cmd, room string, p json.RawMessage) error {
 		var v VotePayload
 		if err := decode(p, &v); err != nil || v.ElectionID == "" || v.CandidateID == nil {
 			return invalid()
@@ -97,7 +98,7 @@ var commands = map[string]struct {
 		if err := json.Unmarshal(v.CandidateID, &cand); err != nil {
 			return invalid()
 		}
-		return h.vote(cmd, room, v.ElectionID, v.Round, cand)
+		return h.rooms.get(room).vote(ctx, cmd, v.ElectionID, v.Round, cand)
 	}},
 }
 

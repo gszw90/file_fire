@@ -35,10 +35,10 @@ type Download struct {
 
 // OpenAttachment authorises a download/preview and registers it so leave,
 // kick and destroy can stop it.
-func (s *AttachmentService) OpenAttachment(userID, roomID, attID string, preview bool) (*Download, error) {
+func (s *AttachmentService) OpenAttachment(ctx context.Context, userID, roomID, attID string, preview bool) (*Download, error) {
 	var d *Download
-	err := s.hub.WithMember(roomID, userID, func(rt *websocket.Room) error {
-		a, err := s.attachments.Get(roomID, attID)
+	err := s.hub.WithMember(ctx, roomID, userID, func(rt *websocket.Room) error {
+		a, err := s.attachments.Get(ctx, roomID, attID)
 		if err != nil {
 			return err
 		}

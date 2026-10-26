@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"file_fire/internal/dto"
 	"file_fire/internal/repo"
 	"file_fire/internal/websocket"
@@ -17,8 +18,8 @@ func NewRoomService(hub *websocket.Hub, rooms *repo.RoomRepo) *RoomService {
 
 // ListRooms returns the caller's rooms, excluding destroyed or expired ones.
 // Listing never changes presence.
-func (s *RoomService) ListRooms(userID string) ([]dto.RoomSummary, error) {
-	rooms, err := s.rooms.ListForUser(userID)
+func (s *RoomService) ListRooms(ctx context.Context, userID string) ([]dto.RoomSummary, error) {
+	rooms, err := s.rooms.ListForUser(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -28,7 +29,7 @@ func (s *RoomService) ListRooms(userID string) ([]dto.RoomSummary, error) {
 			continue
 		}
 		sum := dto.RoomSummary{RoomID: r.RoomID, Name: r.Name, OwnerID: dto.Ptr(r.OwnerID), LastMessageAt: dto.TimePtr(r.LastMessageAt)}
-		if sum.OnlineCount, err = s.hub.OnlineCount(r.RoomID); err != nil {
+		if sum.OnlineCount, err = s.hub.OnlineCount(ctx, r.RoomID); err != nil {
 			return nil, err
 		}
 		out = append(out, sum)
@@ -38,6 +39,6 @@ func (s *RoomService) ListRooms(userID string) ([]dto.RoomSummary, error) {
 
 // CreateInvite generates a new independent one-time invitation (members only).
 // The plaintext secret is returned once and never stored.
-func (s *RoomService) CreateInvite(userID, roomID string) (string, error) {
-	return s.hub.CreateInvite(userID, roomID)
+func (s *RoomService) CreateInvite(ctx context.Context, userID, roomID string) (string, error) {
+	return s.hub.CreateInvite(ctx, userID, roomID)
 }

@@ -25,7 +25,7 @@ func TestRenameUpdatesHistoryAndSearchSenders(t *testing.T) {
 		{Before: new(int64(1000)), Limit: 200},
 		{Around: new(msg.Seq), Limit: 200},
 	} {
-		page, err := e.Svc.Message.History(b.UserID, room, query)
+		page, err := e.Svc.Message.History(t.Context(), b.UserID, room, query)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -42,7 +42,7 @@ func TestRenameUpdatesHistoryAndSearchSenders(t *testing.T) {
 			t.Fatalf("expected text and attachment, got %d", found)
 		}
 	}
-	hits, searchErr := e.Svc.Message.Search(b.UserID, room, "rename-needle", nil, 100)
+	hits, searchErr := e.Svc.Message.Search(t.Context(), b.UserID, dto.SearchRequest{RoomID: room, Q: "rename-needle", Limit: 100})
 	if searchErr != nil || len(hits.Hits) != 2 {
 		t.Fatalf("search: %v %+v", searchErr, hits)
 	}

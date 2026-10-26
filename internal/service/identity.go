@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"math/rand/v2"
 
 	"file_fire/internal/dto"
@@ -31,11 +32,11 @@ func NewIdentityService(hub *websocket.Hub, users *repo.UserRepo) *IdentityServi
 }
 
 // Identify returns the user for a cookie credential, or unauthenticated.
-func (s *IdentityService) Identify(credential string) (dto.User, error) {
+func (s *IdentityService) Identify(ctx context.Context, credential string) (dto.User, error) {
 	if credential == "" {
 		return dto.User{}, unauthenticated("需要身份")
 	}
-	u, err := s.users.ByCredentialHash(model.HashSecret(credential))
+	u, err := s.users.ByCredentialHash(ctx, model.HashSecret(credential))
 	if err != nil {
 		return dto.User{}, err
 	}
@@ -47,8 +48,8 @@ func (s *IdentityService) Identify(credential string) (dto.User, error) {
 
 // EnsureIdentity reuses the credential's user or creates a new anonymous user.
 // newCredential is non-empty only when a cookie must be (re)issued.
-func (s *IdentityService) EnsureIdentity(credential string) (u dto.User, newCredential string, err error) {
-	if u, err = s.Identify(credential); err == nil {
+func (s *IdentityService) EnsureIdentity(ctx context.Context, credential string) (u dto.User, newCredential string, err error) {
+	if u, err = s.Identify(ctx, credential); err == nil {
 		return u, "", nil
 	}
 	if apperr.AsAPIError(err).Code != apperr.ApiErrCodeUnauthenticated {
@@ -63,7 +64,7 @@ func (s *IdentityService) EnsureIdentity(credential string) (u dto.User, newCred
 		CredentialHash: model.HashSecret(newCredential),
 		Nickname:       randomNickname(),
 	}
-	if err := s.users.Create(&m); err != nil {
+	if err := s.users.Create(ctx, &m); err != nil {
 		return dto.User{}, "", err
 	}
 	return dto.User{UserID: m.ID, Nickname: m.Nickname}, newCredential, nil

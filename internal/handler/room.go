@@ -13,7 +13,7 @@ type RoomHandler struct{ svc *service.RoomService }
 func NewRoomHandler(svc *service.RoomService) *RoomHandler { return &RoomHandler{svc: svc} }
 
 func (h *RoomHandler) List(c *gin.Context) {
-	rooms, err := h.svc.ListRooms(middleware.UserOf(c).UserID)
+	rooms, err := h.svc.ListRooms(c.Request.Context(), middleware.UserOf(c).UserID)
 	if err != nil {
 		fail(c, err)
 		return
@@ -26,7 +26,7 @@ func (h *RoomHandler) CreateInvite(c *gin.Context) {
 	if !bindRequest(c, &req, false) {
 		return
 	}
-	url, err := h.svc.CreateInvite(middleware.UserOf(c).UserID, req.RoomID)
+	url, err := h.svc.CreateInvite(c.Request.Context(), middleware.UserOf(c).UserID, req.RoomID)
 	if err != nil {
 		fail(c, err)
 		return

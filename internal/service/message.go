@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,11 +28,11 @@ func NewMessageService(hub *websocket.Hub, messages *repo.MessageRepo) *MessageS
 
 // History returns one page in ascending seq order. has_older/has_newer refer
 // to the whole room, not to whether the page is full.
-func (s *MessageService) History(userID, roomID string, q dto.HistoryQuery) (dto.HistoryPage, error) {
+func (s *MessageService) History(ctx context.Context, userID, roomID string, q dto.HistoryQuery) (dto.HistoryPage, error) {
 	if q.Limit < 1 || q.Limit > 200 {
 		return dto.HistoryPage{}, apperr.ErrInvalid("limit 需为 1-200")
 	}
-	if err := s.hub.WithMember(roomID, userID, nil); err != nil {
+	if err := s.hub.WithMember(ctx, roomID, userID, nil); err != nil {
 		return dto.HistoryPage{}, err
 	}
 	msgs := s.messages
@@ -41,26 +42,26 @@ func (s *MessageService) History(userID, roomID string, q dto.HistoryQuery) (dto
 	var lo, hi int64
 	switch {
 	case q.Before != nil:
-		page, err = msgs.Before(roomID, *q.Before, q.Limit)
+		page, err = msgs.Before(ctx, roomID, *q.Before, q.Limit)
 		slices.Reverse(page)
 		lo, hi = *q.Before, *q.Before-1
 	case q.After != nil:
-		page, err = msgs.After(roomID, *q.After, q.Limit)
+		page, err = msgs.After(ctx, roomID, *q.After, q.Limit)
 		lo, hi = *q.After+1, *q.After
 	default:
 		n := *q.Around
-		target, err := msgs.At(roomID, n)
+		target, err := msgs.At(ctx, roomID, n)
 		if err != nil {
 			return dto.HistoryPage{}, err
 		}
 		if target == nil {
 			return dto.HistoryPage{}, apperr.Err(apperr.ApiErrCodeNotFound, "消息不存在")
 		}
-		before, err := msgs.Before(roomID, n, q.Limit-1)
+		before, err := msgs.Before(ctx, roomID, n, q.Limit-1)
 		if err != nil {
 			return dto.HistoryPage{}, err
 		}
-		after, err := msgs.After(roomID, n, q.Limit-1)
+		after, err := msgs.After(ctx, roomID, n, q.Limit-1)
 		if err != nil {
 			return dto.HistoryPage{}, err
 		}
@@ -78,10 +79,10 @@ func (s *MessageService) History(userID, roomID string, q dto.HistoryQuery) (dto
 	if len(page) > 0 {
 		lo, hi = page[0].Seq, page[len(page)-1].Seq
 	}
-	if out.HasOlder, err = msgs.ExistsBefore(roomID, lo); err != nil {
+	if out.HasOlder, err = msgs.ExistsBefore(ctx, roomID, lo); err != nil {
 		return dto.HistoryPage{}, err
 	}
-	if out.HasNewer, err = msgs.ExistsAfter(roomID, hi); err != nil {
+	if out.HasNewer, err = msgs.ExistsAfter(ctx, roomID, hi); err != nil {
 		return dto.HistoryPage{}, err
 	}
 	return out, nil
@@ -89,29 +90,29 @@ func (s *MessageService) History(userID, roomID string, q dto.HistoryQuery) (dto
 
 // Search finds a literal substring (ASCII case-insensitive) in text messages
 // and attachment names of this room only, newest first.
-func (s *MessageService) Search(userID, roomID, q string, cursor *int64, limit int) (dto.SearchPage, error) {
-	q = strings.TrimSpace(q)
+func (s *MessageService) Search(ctx context.Context, userID string, req dto.SearchRequest) (dto.SearchPage, error) {
+	q := strings.TrimSpace(req.Q)
 	if n := utf8.RuneCountInString(q); n < 1 || n > 200 {
 		return dto.SearchPage{}, apperr.ErrInvalid("关键词需为 1-200 字符")
 	}
-	if limit < 1 || limit > 100 {
+	if req.Limit < 1 || req.Limit > 100 {
 		return dto.SearchPage{}, apperr.ErrInvalid("limit 需为 1-100")
 	}
-	if err := s.hub.WithMember(roomID, userID, nil); err != nil {
+	if err := s.hub.WithMember(ctx, req.RoomID, userID, nil); err != nil {
 		return dto.SearchPage{}, err
 	}
 	upper := int64(maxSafeInt)
-	if cursor != nil {
-		upper = *cursor
+	if req.Cursor != nil {
+		upper = *req.Cursor
 	}
-	msgs, err := s.messages.Search(roomID, q, upper, limit+1)
+	msgs, err := s.messages.Search(ctx, req.RoomID, q, upper, req.Limit+1)
 	if err != nil {
 		return dto.SearchPage{}, err
 	}
 	page := dto.SearchPage{Hits: []dto.SearchHit{}}
-	if len(msgs) > limit {
-		msgs = msgs[:limit]
-		page.NextCursor = new(strconv.FormatInt(msgs[limit-1].Seq, 10))
+	if len(msgs) > req.Limit {
+		msgs = msgs[:req.Limit]
+		page.NextCursor = new(strconv.FormatInt(msgs[req.Limit-1].Seq, 10))
 	}
 	for _, m := range msgs {
 		w := dto.NewChatMessage(m)
