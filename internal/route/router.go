@@ -34,7 +34,7 @@ func NewRouter(hub *websocket.Hub, svc *service.Services, web fs.FS) http.Handle
 	r.HandleMethodNotAllowed = true
 	r.GET("/healthz", healthHandler.Check)
 	r.HEAD("/healthz", healthHandler.Check)
-	r.GET("/ws", middleware.NoStore, middleware.RequireOrigin(cfg.AllowsOrigin), middleware.RequireUser(svc.Identity.Identify), websocket.Handler(hub))
+	r.GET("/ws", middleware.NoStore, middleware.RequireOrigin(cfg.AllowsOrigin), middleware.RequireUser(svc.Identity.Identify), hub.Handler)
 
 	api := r.Group("/api", middleware.NoStore, middleware.CheckOrigin(cfg.AllowsOrigin))
 	api.POST("/identity", identityHandler.Ensure)
