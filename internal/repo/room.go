@@ -108,9 +108,9 @@ func (r RoomRepo) liveRooms(ctx context.Context) *gorm.DB {
 	return r.GetDB(ctx).Select("id").Where("empty_since IS NULL AND status <> ?", model.RoomDestroying)
 }
 
-// SetLiveOwnersOffline restarts the owner-offline timeout of live rooms (startup recovery).
+// 启动时仅为原本在线的房主补记离线时间。
 func (r RoomRepo) SetLiveOwnersOffline(ctx context.Context, at time.Time) error {
-	return r.Wrap(r.GetDB(ctx).Where("owner_id IS NOT NULL AND id IN (?)", r.liveRooms(ctx)).Update("owner_offline_since", model.TS(at)))
+	return r.Wrap(r.GetDB(ctx).Where("owner_id IS NOT NULL AND owner_offline_since IS NULL AND id IN (?)", r.liveRooms(ctx)).Update("owner_offline_since", model.TS(at)))
 }
 
 // ReconcileUsedBytes recomputes used_bytes from the attachments (startup recovery).

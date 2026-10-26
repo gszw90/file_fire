@@ -12,6 +12,7 @@ import (
 
 	"file_fire/internal/dto"
 	apperr "file_fire/internal/errors"
+	"file_fire/internal/model"
 	"file_fire/internal/testsrv"
 )
 
@@ -406,5 +407,81 @@ func TestRenameRoom(t *testing.T) {
 	pa.MustCmd("room.rename", room, map[string]any{"name": " "})
 	if code := b.Do("GET", "/api/room", nil, &list); code != 0 || list.Rooms[0].Name != "" {
 		t.Fatalf("cleared: %+v", list)
+	}
+}
+
+func TestRecoverOwnerTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		disconnected bool
+		empty        bool
+		downtime     time.Duration
+		timeout      time.Duration
+		electing     bool
+	}{
+		{name: "online owner starts timeout at startup", downtime: time.Hour, timeout: 30 * time.Minute},
+		{name: "offline owner before deadline", disconnected: true, downtime: 30*time.Minute - time.Millisecond, timeout: 30 * time.Minute},
+		{name: "offline owner at deadline", disconnected: true, downtime: 30 * time.Minute, timeout: 30 * time.Minute, electing: true},
+		{name: "offline owner past deadline", disconnected: true, downtime: 31 * time.Minute, timeout: 30 * time.Minute, electing: true},
+		{name: "shortened timeout", disconnected: true, downtime: 20 * time.Minute, timeout: 10 * time.Minute, electing: true},
+		{name: "extended timeout", disconnected: true, downtime: 40 * time.Minute, timeout: time.Hour},
+		{name: "empty room retains owner before deadline", disconnected: true, empty: true, downtime: 20 * time.Minute, timeout: 30 * time.Minute},
+		{name: "empty room owner reaches deadline", disconnected: true, empty: true, downtime: 30 * time.Minute, timeout: 30 * time.Minute, electing: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := testsrv.Start(t, nil)
+			a, b := e.NewClient(), e.NewClient()
+			pa, pb := a.Dial(), b.Dial()
+			room, invitation := pa.CreateRoom()
+			pb.MustJoin(room, invitation, "ua-b")
+			since := e.Clock.Now()
+			if tc.disconnected {
+				pa.Close()
+				testsrv.Eventually(t, func() bool {
+					return e.Count(`SELECT COUNT(*) FROM rooms WHERE id = ? AND owner_offline_since IS NOT NULL`, room) == 1
+				}, "owner disconnected")
+			}
+			if tc.empty {
+				pb.Close()
+				testsrv.Eventually(t, func() bool {
+					return e.Count(`SELECT COUNT(*) FROM members WHERE room_id = ? AND offline_since IS NULL`, room) == 0
+				}, "members disconnected")
+				e.Clock.Advance(e.Cfg.MemberGracePeriod)
+				e.Hub.CheckRoom(t.Context(), room)
+				if e.EmptySince(room) == "" {
+					t.Fatal("room must be empty before restart")
+				}
+			}
+			e.Stop()
+			e.Clock.Advance(tc.downtime - e.Clock.Now().Sub(since))
+			e.Cfg.OwnerOfflineTimeout = tc.timeout
+			if err := e.TryOpen(); err != nil {
+				t.Fatal(err)
+			}
+			if tc.electing {
+				if n := e.Count(`SELECT COUNT(*) FROM rooms WHERE id = ? AND owner_id IS NULL AND status = ?`, room, model.RoomElecting); n != 1 {
+					t.Fatal("overdue owner must enter election at startup")
+				}
+				if n := e.Count(`SELECT COUNT(*) FROM elections WHERE room_id = ? AND phase = ?`, room, model.PhaseWaiting); n != 1 {
+					t.Fatal("election must wait while nobody is connected")
+				}
+				return
+			}
+			if !tc.disconnected {
+				since = e.Clock.Now()
+			}
+			if n := e.Count(`SELECT COUNT(*) FROM rooms WHERE id = ? AND owner_id = ? AND status = ? AND owner_offline_since = ?`, room, a.UserID, model.RoomActive, model.TS(since)); n != 1 {
+				t.Fatal("owner and original offline deadline must survive restart")
+			}
+			if n := e.Count(`SELECT COUNT(*) FROM elections WHERE room_id = ?`, room); n != 0 {
+				t.Fatal("owner must not enter election before the configured timeout")
+			}
+			e.Restart(nil)
+			e.Clock.Advance(since.Add(tc.timeout).Sub(e.Clock.Now()))
+			e.Hub.CheckRoom(t.Context(), room)
+			if n := e.Count(`SELECT COUNT(*) FROM rooms WHERE id = ? AND owner_id IS NULL AND status = ?`, room, model.RoomElecting); n != 1 {
+				t.Fatal("repeated restart must not extend the owner timeout")
+			}
+		})
 	}
 }

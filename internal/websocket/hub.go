@@ -106,8 +106,7 @@ func NewHub(cfg config.Config, r *repo.Repos, files *storage.Files, opt Options)
 	return h, nil
 }
 
-// recover resets presence and elections, reconciles files, and resumes cleanup before serving.
-// Grace and owner timeouts restart; empty-room expiry keeps its original deadline.
+// recover 恢复在线状态、选举和文件，并按配置检查到期状态。
 func (h *Hub) recover() error {
 	// 启动恢复独立于请求生命周期。
 	ctx := context.Background()
@@ -146,6 +145,8 @@ func (h *Hub) recover() error {
 	for id, st := range status {
 		if st == model.RoomDestroying {
 			h.rooms.get(id).cleanup() // failures are logged and retried by the sweeper
+		} else {
+			h.CheckRoom(ctx, id)
 		}
 	}
 	return nil
