@@ -1,6 +1,5 @@
-// Package repo holds every database access, one repository per table, on
-// GORM. Failures are wrapped as storage_unavailable; "not found" is a nil
-// result, never an error.
+// Package repo 提供 GORM 数据访问。
+// 底层错误透传，未找到返回 nil。
 package repo
 
 import (

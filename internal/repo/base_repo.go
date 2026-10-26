@@ -5,8 +5,6 @@ import (
 	"errors"
 
 	"gorm.io/gorm"
-
-	apperr "file_fire/internal/errors"
 )
 
 type BaseRepo[T any] struct {
@@ -26,7 +24,7 @@ func (repo *BaseRepo[T]) GetDB() *gorm.DB {
 }
 
 // wrap maps a GORM failure to storage_unavailable.
-func wrap(tx *gorm.DB) error { return apperr.Storage(tx.Error) }
+func wrap(tx *gorm.DB) error { return tx.Error }
 
 // affected runs a write and reports how many rows it changed.
 func affected(tx *gorm.DB) (int64, error) { return tx.RowsAffected, wrap(tx) }
@@ -39,7 +37,7 @@ func first[T any](q *gorm.DB) (*T, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, apperr.Storage(err)
+		return nil, err
 	}
 	return &v, nil
 }
@@ -54,7 +52,7 @@ func all[T any](q *gorm.DB) ([]T, error) {
 func exists(q *gorm.DB) (bool, error) {
 	var n int64
 	err := q.Limit(1).Count(&n).Error
-	return n > 0, apperr.Storage(err)
+	return n > 0, err
 }
 
 // column loads one string column of every matching row, never nil.
