@@ -31,37 +31,37 @@ func (r MessageRepo) withAttachment(ctx context.Context) *gorm.DB {
 // Create stores m without touching its attachment row; m.Seq must come from
 // RoomRepo.NextSeq in the same transaction.
 func (r MessageRepo) Create(ctx context.Context, m *model.Message) error {
-	return wrap(r.GetDB(ctx).Omit(clause.Associations).Create(m))
+	return r.Wrap(r.GetDB(ctx).Omit(clause.Associations).Create(m))
 }
 
 // FindByClientID returns the message a sender created for clientMessageID, or nil.
 func (r MessageRepo) FindByClientID(ctx context.Context, roomID, userID, clientMessageID string) (*model.Message, error) {
-	return first[model.Message](ctx, r.withAttachment(ctx).
+	return r.BaseRepo.First(ctx, r.withAttachment(ctx).
 		Where("messages.room_id = ? AND messages.sender_user_id = ? AND messages.client_message_id = ?", roomID, userID, clientMessageID))
 }
 
 func (r MessageRepo) At(ctx context.Context, roomID string, seq int64) (*model.Message, error) {
-	return first[model.Message](ctx, r.withAttachment(ctx).Where("messages.room_id = ? AND messages.seq = ?", roomID, seq))
+	return r.BaseRepo.First(ctx, r.withAttachment(ctx).Where("messages.room_id = ? AND messages.seq = ?", roomID, seq))
 }
 
 // Before returns up to limit messages with seq < before, newest first.
 func (r MessageRepo) Before(ctx context.Context, roomID string, before int64, limit int) ([]model.Message, error) {
-	return all[model.Message](ctx, r.withAttachment(ctx).Where("messages.room_id = ? AND messages.seq < ?", roomID, before).
+	return r.BaseRepo.All(ctx, r.withAttachment(ctx).Where("messages.room_id = ? AND messages.seq < ?", roomID, before).
 		Order("messages.seq DESC").Limit(limit))
 }
 
 // After returns up to limit messages with seq > after, oldest first.
 func (r MessageRepo) After(ctx context.Context, roomID string, after int64, limit int) ([]model.Message, error) {
-	return all[model.Message](ctx, r.withAttachment(ctx).Where("messages.room_id = ? AND messages.seq > ?", roomID, after).
+	return r.BaseRepo.All(ctx, r.withAttachment(ctx).Where("messages.room_id = ? AND messages.seq > ?", roomID, after).
 		Order("messages.seq").Limit(limit))
 }
 
 func (r MessageRepo) ExistsBefore(ctx context.Context, roomID string, seq int64) (bool, error) {
-	return exists(ctx, r.GetDB(ctx).Where("room_id = ? AND seq < ?", roomID, seq))
+	return r.BaseRepo.Exists(ctx, r.GetDB(ctx).Where("room_id = ? AND seq < ?", roomID, seq))
 }
 
 func (r MessageRepo) ExistsAfter(ctx context.Context, roomID string, seq int64) (bool, error) {
-	return exists(ctx, r.GetDB(ctx).Where("room_id = ? AND seq > ?", roomID, seq))
+	return r.BaseRepo.Exists(ctx, r.GetDB(ctx).Where("room_id = ? AND seq > ?", roomID, seq))
 }
 
 // Search finds a literal substring (ASCII case-insensitive LIKE) in text
@@ -69,7 +69,7 @@ func (r MessageRepo) ExistsAfter(ctx context.Context, roomID string, seq int64) 
 // messages are never searched.
 func (r MessageRepo) Search(ctx context.Context, roomID, q string, before int64, limit int) ([]model.Message, error) {
 	pat := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
-	return all[model.Message](ctx, r.withAttachment(ctx).
+	return r.BaseRepo.All(ctx, r.withAttachment(ctx).
 		Joins("LEFT JOIN attachments AS a ON a.id = messages.attachment_id").
 		Where("messages.room_id = ? AND messages.kind <> ? AND messages.seq < ?", roomID, model.KindSystem, before).
 		Where(`(messages.kind = ? AND messages.text LIKE ? ESCAPE '\') OR (a.original_name LIKE ? ESCAPE '\')`, model.KindText, pat, pat).
@@ -77,7 +77,7 @@ func (r MessageRepo) Search(ctx context.Context, roomID, q string, before int64,
 }
 
 func (r MessageRepo) DeleteByRoom(ctx context.Context, roomID string) error {
-	return wrap(r.GetDB(ctx).Where("room_id = ?", roomID).Delete(&model.Message{}))
+	return r.Wrap(r.GetDB(ctx).Where("room_id = ?", roomID).Delete(&model.Message{}))
 }
 
 // Insert allocates a seq and stores m atomically, so failures consume no seq.

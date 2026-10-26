@@ -27,13 +27,13 @@ func (r BanRepo) Create(ctx context.Context, roomID, userID string, expires, now
 	if u != nil {
 		b.DeviceHash = u.DeviceHash
 	}
-	return wrap(r.GetDB(ctx).Create(&b))
+	return r.Wrap(r.GetDB(ctx).Create(&b))
 }
 
 // ActiveExpiry returns the latest unexpired ban expiry matching the user or
 // the device hash, or nil.
 func (r BanRepo) ActiveExpiry(ctx context.Context, roomID, userID, deviceHash string, now time.Time) (*time.Time, error) {
-	b, err := first[model.Ban](ctx, r.GetDB(ctx).Where("room_id = ? AND expires_at > ? AND (user_id = ? OR (device_hash IS NOT NULL AND device_hash = ?))",
+	b, err := r.BaseRepo.First(ctx, r.GetDB(ctx).Where("room_id = ? AND expires_at > ? AND (user_id = ? OR (device_hash IS NOT NULL AND device_hash = ?))",
 		roomID, model.TS(now), userID, deviceHash).Order("expires_at DESC"))
 	if b == nil || err != nil {
 		return nil, err
@@ -42,9 +42,9 @@ func (r BanRepo) ActiveExpiry(ctx context.Context, roomID, userID, deviceHash st
 }
 
 func (r BanRepo) DeleteExpired(ctx context.Context, now time.Time) error {
-	return wrap(r.GetDB(ctx).Where("expires_at <= ?", model.TS(now)).Delete(&model.Ban{}))
+	return r.Wrap(r.GetDB(ctx).Where("expires_at <= ?", model.TS(now)).Delete(&model.Ban{}))
 }
 
 func (r BanRepo) DeleteByRoom(ctx context.Context, roomID string) error {
-	return wrap(r.GetDB(ctx).Where("room_id = ?", roomID).Delete(&model.Ban{}))
+	return r.Wrap(r.GetDB(ctx).Where("room_id = ?", roomID).Delete(&model.Ban{}))
 }

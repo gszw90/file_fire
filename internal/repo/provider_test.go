@@ -57,16 +57,17 @@ func TestCommonHelpersPreserveErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close(g)
+	r := NewBaseRepo[model.User](g)
 	checks := []struct {
 		name string
 		run  func(*gorm.DB) error
 	}{
-		{"wrap", wrap},
-		{"affected", func(q *gorm.DB) error { _, err := affected(q); return err }},
-		{"first", func(q *gorm.DB) error { _, err := first[model.User](t.Context(), q); return err }},
-		{"all", func(q *gorm.DB) error { _, err := all[model.User](t.Context(), q); return err }},
-		{"exists", func(q *gorm.DB) error { _, err := exists(t.Context(), q); return err }},
-		{"column", func(q *gorm.DB) error { _, err := column(t.Context(), q, "id"); return err }},
+		{"wrap", r.Wrap},
+		{"affected", func(q *gorm.DB) error { _, err := r.Affected(q); return err }},
+		{"first", func(q *gorm.DB) error { _, err := r.First(t.Context(), q); return err }},
+		{"all", func(q *gorm.DB) error { _, err := r.All(t.Context(), q); return err }},
+		{"exists", func(q *gorm.DB) error { _, err := r.Exists(t.Context(), q); return err }},
+		{"column", func(q *gorm.DB) error { _, err := r.Column(t.Context(), q, "id"); return err }},
 		{"user lookup", func(q *gorm.DB) error { _, err := NewUserRepo(q).ByID(t.Context(), "u"); return err }},
 		{"user write", func(q *gorm.DB) error { return NewUserRepo(q).SetNickname(t.Context(), "u", "name") }},
 		{"room lookup", func(q *gorm.DB) error { _, err := NewRoomRepo(q).Get(t.Context(), "r"); return err }},
@@ -137,19 +138,19 @@ func TestReposUseContext(t *testing.T) {
 		run  func(context.Context) error
 	}{
 		{"first helper", func(ctx context.Context) error {
-			_, err := first[model.User](ctx, g.Model(&model.User{}))
+			_, err := r.User.BaseRepo.First(ctx, g.Model(&model.User{}))
 			return err
 		}},
 		{"all helper", func(ctx context.Context) error {
-			_, err := all[model.User](ctx, g.Model(&model.User{}))
+			_, err := r.User.BaseRepo.All(ctx, g.Model(&model.User{}))
 			return err
 		}},
 		{"exists helper", func(ctx context.Context) error {
-			_, err := exists(ctx, g.Model(&model.User{}))
+			_, err := r.User.BaseRepo.Exists(ctx, g.Model(&model.User{}))
 			return err
 		}},
 		{"column helper", func(ctx context.Context) error {
-			_, err := column(ctx, g.Model(&model.User{}), "id")
+			_, err := r.User.BaseRepo.Column(ctx, g.Model(&model.User{}), "id")
 			return err
 		}},
 		{"user", func(ctx context.Context) error { _, err := r.User.ByID(ctx, "u"); return err }},
