@@ -57,21 +57,20 @@ func TestCommonHelpersPreserveErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close(g)
-	r := NewBaseRepo[model.User](g)
 	checks := []struct {
 		name string
 		run  func(*gorm.DB) error
 	}{
-		{"wrap", r.Wrap},
-		{"affected", func(q *gorm.DB) error { _, err := r.Affected(q); return err }},
-		{"first", func(q *gorm.DB) error { _, err := r.First(t.Context(), q); return err }},
-		{"all", func(q *gorm.DB) error { _, err := r.All(t.Context(), q); return err }},
-		{"exists", func(q *gorm.DB) error { _, err := r.Exists(t.Context(), q); return err }},
-		{"column", func(q *gorm.DB) error { _, err := r.Column(t.Context(), q, "id"); return err }},
+		{"first", func(q *gorm.DB) error { _, err := NewBaseRepo[model.User](g).First(q); return err }},
+		{"all", func(q *gorm.DB) error { _, err := NewBaseRepo[model.User](g).All(q); return err }},
+		{"exists", func(q *gorm.DB) error { _, err := NewBaseRepo[model.User](g).Exists(q); return err }},
+		{"column", func(q *gorm.DB) error { _, err := NewBaseRepo[model.User](g).Column(q, "id"); return err }},
 		{"user lookup", func(q *gorm.DB) error { _, err := NewUserRepo(q).ByID(t.Context(), "u"); return err }},
 		{"user write", func(q *gorm.DB) error { return NewUserRepo(q).SetNickname(t.Context(), "u", "name") }},
 		{"room lookup", func(q *gorm.DB) error { _, err := NewRoomRepo(q).Get(t.Context(), "r"); return err }},
 		{"room write", func(q *gorm.DB) error { return NewRoomRepo(q).SetName(t.Context(), "r", "name") }},
+		{"member lookup", func(q *gorm.DB) error { _, err := NewMemberRepo(q).Get(t.Context(), "r", "u"); return err }},
+		{"member list", func(q *gorm.DB) error { _, err := NewMemberRepo(q).List(t.Context(), "r"); return err }},
 	}
 	for _, check := range checks {
 		t.Run(check.name, func(t *testing.T) {
@@ -138,24 +137,43 @@ func TestReposUseContext(t *testing.T) {
 		run  func(context.Context) error
 	}{
 		{"first helper", func(ctx context.Context) error {
-			_, err := r.User.BaseRepo.First(ctx, g.Model(&model.User{}))
+			_, err := r.User.BaseRepo.First(r.User.GetDB(ctx))
 			return err
 		}},
 		{"all helper", func(ctx context.Context) error {
-			_, err := r.User.BaseRepo.All(ctx, g.Model(&model.User{}))
+			_, err := r.User.BaseRepo.All(r.User.GetDB(ctx))
 			return err
 		}},
 		{"exists helper", func(ctx context.Context) error {
-			_, err := r.User.BaseRepo.Exists(ctx, g.Model(&model.User{}))
+			_, err := r.User.BaseRepo.Exists(r.User.GetDB(ctx))
 			return err
 		}},
 		{"column helper", func(ctx context.Context) error {
-			_, err := r.User.BaseRepo.Column(ctx, g.Model(&model.User{}), "id")
+			_, err := r.User.BaseRepo.Column(r.User.GetDB(ctx), "id")
+			return err
+		}},
+		{"member exists", func(ctx context.Context) error {
+			_, err := r.Member.Exists(ctx, "r", "u")
+			return err
+		}},
+		{"member user IDs", func(ctx context.Context) error {
+			_, err := r.Member.UserIDs(ctx, "r")
 			return err
 		}},
 		{"user", func(ctx context.Context) error { _, err := r.User.ByID(ctx, "u"); return err }},
 		{"room", func(ctx context.Context) error { _, err := r.Room.All(ctx); return err }},
 		{"member", func(ctx context.Context) error { _, err := r.Member.List(ctx, "r"); return err }},
+		{"member lookup", func(ctx context.Context) error { _, err := r.Member.Get(ctx, "r", "u"); return err }},
+		{"member recovery", func(ctx context.Context) error { _, err := r.Member.InLiveRooms(ctx); return err }},
+		{"user rooms", func(ctx context.Context) error { _, err := r.UserRoom.ListForUser(ctx, "u"); return err }},
+		{"election candidate", func(ctx context.Context) error {
+			_, err := NewElectionCandidateRepo(g).Get(ctx, "e", "u")
+			return err
+		}},
+		{"election vote", func(ctx context.Context) error {
+			_, err := NewElectionVoteRepo(g).Get(ctx, "e", 1, "u")
+			return err
+		}},
 		{"message", func(ctx context.Context) error { _, err := r.Message.Before(ctx, "r", 10, 10); return err }},
 		{"attachment", func(ctx context.Context) error { _, err := r.Attachment.Get(ctx, "r", "a"); return err }},
 		{"invitation", func(ctx context.Context) error { _, err := r.Invitation.Find(ctx, "r", "secret"); return err }},
@@ -290,5 +308,55 @@ func TestElectionTransactions(t *testing.T) {
 	}
 	if waiting, err := r.WaitingVoters(t.Context(), "e", 1); err != nil || waiting != 1 {
 		t.Fatalf("outer rollback changed voter: waiting=%d err=%v", waiting, err)
+	}
+}
+
+func TestBaseRepoQueries(t *testing.T) {
+	g, err := db.Open(filepath.Join(t.TempDir(), "store.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close(g)
+	r := NewUserRepo(g)
+	ctx := t.Context()
+	if users, err := r.All(r.GetDB(ctx)); err != nil || users == nil || len(users) != 0 {
+		t.Fatalf("empty users: %+v %v", users, err)
+	}
+	if user, err := r.First(r.GetDB(ctx).Where("id = ?", "missing")); err != nil || user != nil {
+		t.Fatalf("missing user: %+v %v", user, err)
+	}
+	for _, id := range []string{"a", "b"} {
+		if err := r.Create(ctx, &model.User{Base: model.Base{ID: id, CreatedAt: time.Now()}, CredentialHash: id, Nickname: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if user, err := r.First(r.GetDB(ctx).Where("id = ? AND nickname = ?", "b", "b")); err != nil || user == nil || user.ID != "b" {
+		t.Fatalf("filtered user: %+v %v", user, err)
+	}
+	if users, err := r.All(r.GetDB(ctx)); err != nil || len(users) != 2 {
+		t.Fatalf("all users: %+v %v", users, err)
+	}
+	if users, err := r.All(r.GetDB(ctx).Where("id = ? AND nickname = ?", "b", "b")); err != nil || len(users) != 1 || users[0].ID != "b" {
+		t.Fatalf("filtered users: %+v %v", users, err)
+	}
+	if users, err := r.All(r.GetDB(ctx).Where("id = ?", "missing")); err != nil || users == nil || len(users) != 0 {
+		t.Fatalf("no matching users: %+v %v", users, err)
+	}
+	if users, err := r.All(r.GetDB(ctx).Order("id DESC").Limit(1)); err != nil || len(users) != 1 || users[0].ID != "b" {
+		t.Fatalf("ordered limited users: %+v %v", users, err)
+	}
+	if user, err := r.First(r.GetDB(ctx).Select("nickname").Order("id DESC")); err != nil || user == nil || user.ID != "" || user.Nickname != "b" {
+		t.Fatalf("selected user: %+v %v", user, err)
+	}
+	for _, id := range []string{"b", "missing"} {
+		if exists, err := r.Exists(r.GetDB(ctx).Where("id = ?", id)); err != nil || exists != (id == "b") {
+			t.Fatalf("exists %s: %v %v", id, exists, err)
+		}
+	}
+	if ids, err := r.Column(r.GetDB(ctx).Order("id DESC").Limit(1), "id"); err != nil || len(ids) != 1 || ids[0] != "b" {
+		t.Fatalf("ordered limited column: %+v %v", ids, err)
+	}
+	if ids, err := r.Column(r.GetDB(ctx).Where("id = ?", "missing"), "id"); err != nil || ids == nil || len(ids) != 0 {
+		t.Fatalf("no matching column: %+v %v", ids, err)
 	}
 }

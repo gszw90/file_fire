@@ -16,21 +16,21 @@ func NewUserRepo(db *gorm.DB) *UserRepo {
 }
 
 func (r UserRepo) ByCredentialHash(ctx context.Context, hash string) (*model.User, error) {
-	return r.BaseRepo.First(ctx, r.GetDB(ctx).Where("credential_hash = ?", hash))
+	return r.BaseRepo.First(r.GetDB(ctx).Where("credential_hash = ?", hash))
 }
 
 func (r UserRepo) ByID(ctx context.Context, id string) (*model.User, error) {
-	return r.BaseRepo.First(ctx, r.GetDB(ctx).Where("id = ?", id))
+	return r.BaseRepo.First(r.GetDB(ctx).Where("id = ?", id))
 }
 
 func (r UserRepo) Create(ctx context.Context, u *model.User) error {
-	return r.Wrap(r.GetDB(ctx).Create(u))
+	return r.GetDB(ctx).Create(u).Error
 }
 
 func (r UserRepo) SetNickname(ctx context.Context, id, nickname string) error {
-	return r.Wrap(r.GetDB(ctx).Where("id = ?", id).Update("nickname", nickname))
+	return r.GetDB(ctx).Where("id = ?", id).Update("nickname", nickname).Error
 }
 
 func (r UserRepo) SetDeviceHash(ctx context.Context, id, hash string) error {
-	return r.Wrap(r.GetDB(ctx).Where("id = ?", id).Update("device_hash", hash))
+	return r.GetDB(ctx).Where("id = ?", id).Update("device_hash", hash).Error
 }

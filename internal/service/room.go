@@ -9,10 +9,10 @@ import (
 
 type RoomService struct {
 	hub   *websocket.Hub
-	rooms *repo.RoomRepo
+	rooms *repo.UserRoomRepo
 }
 
-func NewRoomService(hub *websocket.Hub, rooms *repo.RoomRepo) *RoomService {
+func NewRoomService(hub *websocket.Hub, rooms *repo.UserRoomRepo) *RoomService {
 	return &RoomService{hub: hub, rooms: rooms}
 }
 

@@ -11,6 +11,7 @@ import (
 var ProviderSet = wire.NewSet(
 	NewUserRepo,
 	NewRoomRepo,
+	NewUserRoomRepo,
 	NewMemberRepo,
 	NewInvitationRepo,
 	NewMessageRepo,
@@ -23,6 +24,7 @@ var ProviderSet = wire.NewSet(
 type Repos struct {
 	User       *UserRepo
 	Room       *RoomRepo
+	UserRoom   *UserRoomRepo
 	Member     *MemberRepo
 	Invitation *InvitationRepo
 	Message    *MessageRepo
@@ -36,6 +38,7 @@ func NewRepos(db *gorm.DB) *Repos {
 	return &Repos{
 		User:       NewUserRepo(db),
 		Room:       NewRoomRepo(db),
+		UserRoom:   NewUserRoomRepo(db),
 		Member:     NewMemberRepo(db),
 		Invitation: NewInvitationRepo(db),
 		Message:    NewMessageRepo(db),

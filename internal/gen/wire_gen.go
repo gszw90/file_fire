@@ -33,6 +33,7 @@ func NewApp(cfg config.Config, opt websocket.Options, web fs.FS) (*app.App, func
 	}
 	userRepo := repo.NewUserRepo(db)
 	roomRepo := repo.NewRoomRepo(db)
+	userRoomRepo := repo.NewUserRoomRepo(db)
 	memberRepo := repo.NewMemberRepo(db)
 	invitationRepo := repo.NewInvitationRepo(db)
 	messageRepo := repo.NewMessageRepo(db)
@@ -42,6 +43,7 @@ func NewApp(cfg config.Config, opt websocket.Options, web fs.FS) (*app.App, func
 	repos := &repo.Repos{
 		User:       userRepo,
 		Room:       roomRepo,
+		UserRoom:   userRoomRepo,
 		Member:     memberRepo,
 		Invitation: invitationRepo,
 		Message:    messageRepo,
@@ -56,7 +58,7 @@ func NewApp(cfg config.Config, opt websocket.Options, web fs.FS) (*app.App, func
 		return nil, nil, err
 	}
 	identityService := service.NewIdentityService(hub, userRepo)
-	roomService := service.NewRoomService(hub, roomRepo)
+	roomService := service.NewRoomService(hub, userRoomRepo)
 	messageService := service.NewMessageService(hub, messageRepo)
 	uploadService := service.NewUploadService(hub, messageRepo, files, opt)
 	attachmentService := service.NewAttachmentService(hub, attachmentRepo, files)
