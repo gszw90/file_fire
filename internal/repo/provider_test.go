@@ -136,6 +136,15 @@ func TestReposUseContext(t *testing.T) {
 		name string
 		run  func(context.Context) error
 	}{
+		{"member recovery with tx", func(ctx context.Context) error {
+			return r.Member.SetLiveRoomsOfflineWithTx(ctx, g, time.Now())
+		}},
+		{"owner recovery with tx", func(ctx context.Context) error {
+			return r.Room.SetLiveOwnersOfflineWithTx(ctx, g, time.Now())
+		}},
+		{"election recovery with tx", func(ctx context.Context) error {
+			return r.Election.ResetAllWithTx(ctx, g)
+		}},
 		{"first helper", func(ctx context.Context) error {
 			_, err := r.User.BaseRepo.First(r.User.GetDB(ctx))
 			return err
@@ -237,10 +246,10 @@ func TestMessageTransactions(t *testing.T) {
 	// 跨 Repo 写入必须一起回滚。
 	rejected := apperr.ErrInvalid("reject transaction")
 	err = r.Room.Transaction(t.Context(), func(tx *gorm.DB) error {
-		if err := r.Message.InsertTx(t.Context(), tx, &m); err != nil {
+		if err := r.Message.InsertWithTx(t.Context(), tx, &m); err != nil {
 			return err
 		}
-		if err := NewRoomRepo(tx).AddUsedBytes(t.Context(), "r", 10); err != nil {
+		if err := r.Room.AddUsedBytesWithTx(t.Context(), tx, "r", 10); err != nil {
 			return err
 		}
 		return rejected
@@ -295,7 +304,7 @@ func TestElectionTransactions(t *testing.T) {
 	}
 	rejected := apperr.ErrInvalid("reject transaction")
 	err = r.Transaction(t.Context(), func(tx *gorm.DB) error {
-		if err := r.MemberGoneTx(t.Context(), tx, "r", "u"); err != nil {
+		if err := r.MemberGoneWithTx(t.Context(), tx, "r", "u"); err != nil {
 			return err
 		}
 		return rejected

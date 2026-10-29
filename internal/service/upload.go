@@ -29,13 +29,13 @@ const (
 
 type UploadService struct {
 	hub                *websocket.Hub
-	messages           *repo.MessageRepo
+	repos              *repo.Repos
 	files              *storage.Files
 	afterPublishRename func()
 }
 
-func NewUploadService(hub *websocket.Hub, messages *repo.MessageRepo, files *storage.Files, opt websocket.Options) *UploadService {
-	return &UploadService{hub: hub, messages: messages, files: files, afterPublishRename: opt.AfterPublishRename}
+func NewUploadService(hub *websocket.Hub, repos *repo.Repos, files *storage.Files, opt websocket.Options) *UploadService {
+	return &UploadService{hub: hub, repos: repos, files: files, afterPublishRename: opt.AfterPublishRename}
 }
 
 func validFileName(n string) bool {
@@ -64,7 +64,7 @@ func (s *UploadService) CreateBatch(ctx context.Context, userID, roomID string, 
 		items := make([]dto.UploadItem, 0, len(req.Items))
 		for _, r := range req.Items {
 			it := dto.UploadItem{UploadID: model.NewID(), ClientMessageID: r.ClientMessageID, Name: r.Name, SizeBytes: r.SizeBytes, Status: dto.ItemPending}
-			prev, err := s.messages.FindByClientID(ctx, roomID, userID, r.ClientMessageID)
+			prev, err := s.repos.Message.FindByClientID(ctx, roomID, userID, r.ClientMessageID)
 			switch {
 			case err != nil:
 				return nil, err
@@ -126,18 +126,18 @@ func (s *UploadService) ReceiveItem(ctx context.Context, up *websocket.ItemUploa
 			SenderUserID: userID, SenderNickname: me.Nickname, AttachmentID: attID,
 			ClientMessageID: up.ClientMessageID, SubmissionID: up.SubmissionID, Attachment: att}
 		var existing *model.Message
-		err = s.messages.Transaction(ctx, func(tx *gorm.DB) error {
+		err = s.repos.Message.Transaction(ctx, func(tx *gorm.DB) error {
 			var err error
-			if existing, err = repo.NewMessageRepo(tx).FindByClientID(ctx, roomID, userID, up.ClientMessageID); err != nil || existing != nil {
+			if existing, err = s.repos.Message.FindByClientIDWithTx(ctx, tx, &m); err != nil || existing != nil {
 				return err
 			}
-			if err := repo.NewAttachmentRepo(tx).Create(ctx, att); err != nil {
+			if err := s.repos.Attachment.CreateWithTx(ctx, tx, att); err != nil {
 				return err
 			}
-			if err := s.messages.InsertTx(ctx, tx, &m); err != nil {
+			if err := s.repos.Message.InsertWithTx(ctx, tx, &m); err != nil {
 				return err
 			}
-			return repo.NewRoomRepo(tx).AddUsedBytes(ctx, roomID, up.Size)
+			return s.repos.Room.AddUsedBytesWithTx(ctx, tx, roomID, up.Size)
 		})
 		if err != nil {
 			return dto.ChatMessage{}, false, err

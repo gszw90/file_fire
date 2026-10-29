@@ -15,7 +15,6 @@ import (
 	"file_fire/internal/dto"
 	apperr "file_fire/internal/errors"
 	"file_fire/internal/model"
-	"file_fire/internal/repo"
 
 	"gorm.io/gorm"
 )
@@ -134,14 +133,14 @@ func (rt *Room) create(ctx context.Context, cmd Cmd) error {
 	now := h.now()
 	var url string
 	err := h.repo.Room.Transaction(ctx, func(tx *gorm.DB) error {
-		if err := repo.NewRoomRepo(tx).Create(ctx, &model.Room{Base: model.Base{ID: id, CreatedAt: now}, OwnerID: u, Status: model.RoomActive}); err != nil {
+		if err := h.repo.Room.CreateWithTx(ctx, tx, &model.Room{Base: model.Base{ID: id, CreatedAt: now}, OwnerID: u, Status: model.RoomActive}); err != nil {
 			return err
 		}
-		if err := repo.NewMemberRepo(tx).Create(ctx, id, u, now); err != nil {
+		if err := h.repo.Member.CreateWithTx(ctx, tx, &model.Member{Base: model.Base{ID: model.NewID(), CreatedAt: now}, RoomID: id, UserID: u, JoinedAt: now}); err != nil {
 			return err
 		}
 		var err error
-		url, err = h.newInvite(ctx, repo.NewInvitationRepo(tx), id, u)
+		url, err = h.newInvite(ctx, tx, id, u)
 		return err
 	})
 	if err != nil {
@@ -189,10 +188,10 @@ func (rt *Room) leave(ctx context.Context, cmd Cmd) error {
 	}
 	now := h.now()
 	err = h.repo.Member.Transaction(ctx, func(tx *gorm.DB) error {
-		if err := repo.NewMemberRepo(tx).Delete(ctx, rt.id, u); err != nil {
+		if err := h.repo.Member.DeleteWithTx(ctx, tx, rt.id, u); err != nil {
 			return err
 		}
-		if err := h.repo.Election.MemberGoneTx(ctx, tx, rt.id, u); err != nil {
+		if err := h.repo.Election.MemberGoneWithTx(ctx, tx, rt.id, u); err != nil {
 			return err
 		}
 		if r.OwnerID == u {
@@ -259,17 +258,17 @@ func (rt *Room) join(ctx context.Context, cmd Cmd, secret, deviceID string) erro
 		return bannedErr(*exp)
 	}
 	err = h.repo.Invitation.Transaction(ctx, func(tx *gorm.DB) error {
-		ok, err := repo.NewInvitationRepo(tx).Consume(ctx, inv.ID, u, now)
+		ok, err := h.repo.Invitation.ConsumeWithTx(ctx, tx, &model.Invitation{Base: model.Base{ID: inv.ID}, ConsumedBy: u, ConsumedAt: model.NullTime(now)})
 		if err != nil {
 			return err
 		}
 		if !ok {
 			return inviteUsed()
 		}
-		if err := repo.NewMemberRepo(tx).Create(ctx, rt.id, u, now); err != nil {
+		if err := h.repo.Member.CreateWithTx(ctx, tx, &model.Member{Base: model.Base{ID: model.NewID(), CreatedAt: now}, RoomID: rt.id, UserID: u, JoinedAt: now}); err != nil {
 			return err
 		}
-		return repo.NewUserRepo(tx).SetDeviceHash(ctx, u, dh)
+		return h.repo.User.SetDeviceHashWithTx(ctx, tx, u, dh)
 	})
 	if err != nil {
 		return err
@@ -370,10 +369,10 @@ func (rt *Room) kick(ctx context.Context, cmd Cmd, target string) error {
 	now := h.now()
 	expires := now.Add(BanDuration)
 	err = h.repo.Member.Transaction(ctx, func(tx *gorm.DB) error {
-		if err := repo.NewMemberRepo(tx).Delete(ctx, rt.id, target); err != nil {
+		if err := h.repo.Member.DeleteWithTx(ctx, tx, rt.id, target); err != nil {
 			return err
 		}
-		return repo.NewBanRepo(tx).Create(ctx, rt.id, target, expires, now)
+		return h.repo.Ban.CreateWithTx(ctx, tx, &model.Ban{Base: model.Base{ID: model.NewID(), CreatedAt: now}, RoomID: rt.id, UserID: target, ExpiresAt: expires})
 	})
 	if err != nil {
 		return err
@@ -563,7 +562,7 @@ const (
 // newElectionTx replaces any election of the room with a fresh one: a one
 // minute nomination when someone is actually online, otherwise waiting.
 func (rt *Room) newElectionTx(ctx context.Context, tx *gorm.DB, now time.Time, exclude string) error {
-	if err := repo.NewElectionRepo(tx).DeleteByRoom(ctx, rt.id); err != nil {
+	if err := rt.hub.repo.Election.DeleteByRoomWithTx(ctx, tx, rt.id); err != nil {
 		return err
 	}
 	e := model.Election{Base: model.Base{ID: model.NewID(), CreatedAt: now}, RoomID: rt.id, Phase: model.PhaseWaiting}
@@ -572,13 +571,13 @@ func (rt *Room) newElectionTx(ctx context.Context, tx *gorm.DB, now time.Time, e
 		e.Phase, e.Deadline = model.PhaseNomination, model.NullTime(deadline)
 		rt.hub.schedule(rt.id, deadline)
 	}
-	return repo.NewElectionRepo(tx).Create(ctx, &e)
+	return rt.hub.repo.Election.CreateWithTx(ctx, tx, &e)
 }
 
 // startElectionTx revokes the owner and starts succession. exclude is a user
 // whose connections are about to be removed (the leaving owner).
 func (rt *Room) startElectionTx(ctx context.Context, tx *gorm.DB, now time.Time, exclude string) error {
-	if err := repo.NewRoomRepo(tx).RevokeOwner(ctx, rt.id); err != nil {
+	if err := rt.hub.repo.Room.RevokeOwnerWithTx(ctx, tx, rt.id); err != nil {
 		return err
 	}
 	return rt.newElectionTx(ctx, tx, now, exclude)
@@ -707,16 +706,16 @@ func (rt *Room) startRound(ctx context.Context, e *model.Election, round int, ke
 	deadline := now.Add(VotingDuration)
 	err := h.repo.Election.Transaction(ctx, func(tx *gorm.DB) error {
 		if keep != nil {
-			if err := repo.NewElectionRepo(tx).KeepCandidates(ctx, e.ID, keep); err != nil {
+			if err := h.repo.Election.KeepCandidatesWithTx(ctx, tx, e.ID, keep); err != nil {
 				return err
 			}
 		}
 		for _, v := range voters {
-			if err := repo.NewElectionRepo(tx).CreateVoter(ctx, e.ID, round, v, now); err != nil {
+			if err := h.repo.Election.CreateVoterWithTx(ctx, tx, &model.ElectionVoter{Base: model.Base{ID: model.NewID(), CreatedAt: now}, ElectionID: e.ID, Round: round, UserID: v, Waiting: true}); err != nil {
 				return err
 			}
 		}
-		return repo.NewElectionRepo(tx).StartVoting(ctx, e.ID, round, deadline)
+		return h.repo.Election.StartVotingWithTx(ctx, tx, &model.Election{Base: model.Base{ID: e.ID}, Round: round, Deadline: model.NullTime(deadline)})
 	})
 	h.schedule(rt.id, deadline)
 	return err
@@ -739,10 +738,10 @@ func (rt *Room) elect(ctx context.Context, e *model.Election, winner, outcome st
 	}
 	var msg dto.ChatMessage
 	err := h.repo.Room.Transaction(ctx, func(tx *gorm.DB) error {
-		if err := repo.NewRoomRepo(tx).SetOwner(ctx, rt.id, winner, offline); err != nil {
+		if err := h.repo.Room.SetOwnerWithTx(ctx, tx, &model.Room{Base: model.Base{ID: rt.id}, OwnerID: winner, OwnerOfflineSince: offline}); err != nil {
 			return err
 		}
-		if err := repo.NewElectionRepo(tx).DeleteByRoom(ctx, rt.id); err != nil {
+		if err := h.repo.Election.DeleteByRoomWithTx(ctx, tx, rt.id); err != nil {
 			return err
 		}
 		var err error
@@ -763,7 +762,7 @@ func (rt *Room) elect(ctx context.Context, e *model.Election, winner, outcome st
 // systemMessageTx stores a system notice inside an existing transaction.
 func (rt *Room) systemMessageTx(ctx context.Context, tx *gorm.DB, text string) (dto.ChatMessage, error) {
 	m := model.Message{Base: model.Base{ID: model.NewID(), CreatedAt: rt.hub.MessageTime()}, RoomID: rt.id, Kind: model.KindSystem, Text: text}
-	err := rt.hub.repo.Message.InsertTx(ctx, tx, &m)
+	err := rt.hub.repo.Message.InsertWithTx(ctx, tx, &m)
 	return dto.NewChatMessage(m), err
 }
 
@@ -845,11 +844,11 @@ func (rt *Room) cleanup() {
 	}
 	// No foreign keys: every row belonging to the room is removed here.
 	err := h.repo.Room.Transaction(ctx, func(tx *gorm.DB) error {
-		for _, del := range []func(context.Context, string) error{
-			repo.NewElectionRepo(tx).DeleteByRoom, repo.NewMessageRepo(tx).DeleteByRoom, repo.NewAttachmentRepo(tx).DeleteByRoom,
-			repo.NewInvitationRepo(tx).DeleteByRoom, repo.NewBanRepo(tx).DeleteByRoom, repo.NewMemberRepo(tx).DeleteByRoom, repo.NewRoomRepo(tx).Delete,
+		for _, del := range []func(context.Context, *gorm.DB, string) error{
+			h.repo.Election.DeleteByRoomWithTx, h.repo.Message.DeleteByRoomWithTx, h.repo.Attachment.DeleteByRoomWithTx,
+			h.repo.Invitation.DeleteByRoomWithTx, h.repo.Ban.DeleteByRoomWithTx, h.repo.Member.DeleteByRoomWithTx, h.repo.Room.DeleteWithTx,
 		} {
-			if err := del(ctx, rt.id); err != nil {
+			if err := del(ctx, tx, rt.id); err != nil {
 				return err
 			}
 		}

@@ -485,3 +485,72 @@ func TestRecoverOwnerTimeout(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoverTransaction(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		trigger string
+	}{
+		{name: "commit"},
+		{name: "owner update rolls back members", trigger: `CREATE TRIGGER fail_recovery BEFORE UPDATE OF owner_offline_since ON rooms BEGIN SELECT RAISE(ABORT, 'forced recovery'); END`},
+		{name: "election update rolls back all changes", trigger: `CREATE TRIGGER fail_recovery BEFORE UPDATE OF phase ON elections BEGIN SELECT RAISE(ABORT, 'forced recovery'); END`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := testsrv.Start(t, nil)
+			a := e.NewClient()
+			room, _ := a.Dial().CreateRoom()
+			e.Stop()
+			store := e.DB()
+			for _, stmt := range []string{
+				`UPDATE members SET offline_since = NULL`,
+				`UPDATE rooms SET owner_offline_since = NULL`,
+				`INSERT INTO elections (id, room_id, phase, round, deadline) VALUES ('e', ?, 'voting', 1, '2026-10-29T00:00:00.000Z')`,
+				`INSERT INTO election_candidates (id, election_id, user_id) VALUES ('c', 'e', 'u')`,
+				`INSERT INTO election_voters (id, election_id, round, user_id) VALUES ('v', 'e', 1, 'u')`,
+				`INSERT INTO election_votes (id, election_id, round, voter_id) VALUES ('vote', 'e', 1, 'u')`,
+			} {
+				var args []any
+				if strings.Contains(stmt, "?") {
+					args = append(args, room)
+				}
+				if _, err := store.ExecContext(t.Context(), stmt, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.trigger != "" {
+				if _, err := store.ExecContext(t.Context(), tc.trigger); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := e.TryOpen()
+			if tc.trigger != "" {
+				if err == nil || !strings.Contains(err.Error(), "forced recovery") {
+					t.Fatalf("expected recovery failure, got %v", err)
+				}
+				if e.Count(`SELECT COUNT(*) FROM members WHERE offline_since IS NULL`) != 1 ||
+					e.Count(`SELECT COUNT(*) FROM rooms WHERE owner_offline_since IS NULL`) != 1 ||
+					e.Count(`SELECT COUNT(*) FROM elections WHERE phase = 'voting' AND round = 1 AND deadline IS NOT NULL`) != 1 {
+					t.Fatal("failed recovery left partial updates")
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if e.Count(`SELECT COUNT(*) FROM members WHERE offline_since = ?`, model.TS(e.Clock.Now())) != 1 ||
+					e.Count(`SELECT COUNT(*) FROM rooms WHERE owner_offline_since = ?`, model.TS(e.Clock.Now())) != 1 ||
+					e.Count(`SELECT COUNT(*) FROM elections WHERE phase = 'waiting' AND round = 0 AND deadline IS NULL`) != 1 {
+					t.Fatal("recovery did not update members, owner and election together")
+				}
+			}
+			for _, table := range []string{"election_candidates", "election_voters", "election_votes"} {
+				want := 0
+				if tc.trigger != "" {
+					want = 1
+				}
+				if got := e.Count("SELECT COUNT(*) FROM " + table); got != want {
+					t.Fatalf("%s: got %d rows, want %d", table, got, want)
+				}
+			}
+		})
+	}
+}

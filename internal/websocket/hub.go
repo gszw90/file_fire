@@ -113,13 +113,13 @@ func (h *Hub) recover() error {
 
 	now := h.now()
 	err := h.repo.Room.Transaction(ctx, func(tx *gorm.DB) error {
-		if err := repo.NewMemberRepo(tx).SetLiveRoomsOffline(ctx, now); err != nil {
+		if err := h.repo.Member.SetLiveRoomsOfflineWithTx(ctx, tx, now); err != nil {
 			return err
 		}
-		if err := repo.NewRoomRepo(tx).SetLiveOwnersOffline(ctx, now); err != nil {
+		if err := h.repo.Room.SetLiveOwnersOfflineWithTx(ctx, tx, now); err != nil {
 			return err
 		}
-		return repo.NewElectionRepo(tx).ResetAll(ctx)
+		return h.repo.Election.ResetAllWithTx(ctx, tx)
 	})
 	if err != nil {
 		return fmt.Errorf("recovery: %w", err)
@@ -542,9 +542,9 @@ func (h *Hub) WithMember(ctx context.Context, roomID, userID string, fn func(rt 
 
 // newInvite stores a fresh one-time invitation and returns its URL; the
 // plaintext secret leaves only in that URL and is never stored.
-func (h *Hub) newInvite(ctx context.Context, r *repo.InvitationRepo, roomID, userID string) (string, error) {
+func (h *Hub) newInvite(ctx context.Context, tx *gorm.DB, roomID, userID string) (string, error) {
 	secret := model.NewSecret()
-	if err := r.Create(ctx, roomID, model.HashSecret(secret), userID, h.now()); err != nil {
+	if err := h.repo.Invitation.CreateWithTx(ctx, tx, &model.Invitation{Base: model.Base{ID: model.NewID(), CreatedAt: h.now()}, RoomID: roomID, SecretHash: model.HashSecret(secret), CreatedBy: userID}); err != nil {
 		return "", err
 	}
 	return h.cfg.InviteURL(roomID, secret), nil
@@ -554,7 +554,7 @@ func (h *Hub) newInvite(ctx context.Context, r *repo.InvitationRepo, roomID, use
 // POST /api/room/:id/invite.
 func (h *Hub) CreateInvite(ctx context.Context, userID, roomID string) (url string, err error) {
 	err = h.WithMember(ctx, roomID, userID, func(*Room) error {
-		url, err = h.newInvite(ctx, h.repo.Invitation, roomID, userID)
+		url, err = h.newInvite(ctx, h.repo.Invitation.GetDB(ctx), roomID, userID)
 		return err
 	})
 	return url, err
