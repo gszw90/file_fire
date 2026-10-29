@@ -26,6 +26,6 @@ func OK(data any) Response {
 }
 
 // Fail builds the error response {code, message, data: ErrorData}.
-func Fail(e *apperr.APIError) Response {
-	return Response{Status: e.Status, Data: ErrorData{Retryable: e.Retryable, RetryAt: e.RetryAt}}
+func Fail(apiErr *apperr.APIError) Response {
+	return Response{Status: apiErr.Status, Data: ErrorData{Retryable: apiErr.Retryable, RetryAt: apiErr.RetryAt}}
 }

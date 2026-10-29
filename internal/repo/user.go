@@ -15,26 +15,26 @@ func NewUserRepo(db *gorm.DB) *UserRepo {
 	}
 }
 
-func (r *UserRepo) ByCredentialHash(ctx context.Context, hash string) (*model.User, error) {
-	return r.BaseRepo.First(r.GetDB(ctx).Where("credential_hash = ?", hash))
+func (repo *UserRepo) ByCredentialHash(ctx context.Context, hash string) (*model.User, error) {
+	return repo.BaseRepo.First(repo.GetDB(ctx).Where("credential_hash = ?", hash))
 }
 
-func (r *UserRepo) ByID(ctx context.Context, id string) (*model.User, error) {
-	return r.BaseRepo.First(r.GetDB(ctx).Where("id = ?", id))
+func (repo *UserRepo) ByID(ctx context.Context, userID string) (*model.User, error) {
+	return repo.BaseRepo.First(repo.GetDB(ctx).Where("id = ?", userID))
 }
 
-func (r *UserRepo) Create(ctx context.Context, u *model.User) error {
-	return r.GetDB(ctx).Create(u).Error
+func (repo *UserRepo) Create(ctx context.Context, user *model.User) error {
+	return repo.GetDB(ctx).Create(user).Error
 }
 
-func (r *UserRepo) SetNickname(ctx context.Context, id, nickname string) error {
-	return r.GetDB(ctx).Where("id = ?", id).Update("nickname", nickname).Error
+func (repo *UserRepo) SetNickname(ctx context.Context, userID, nickname string) error {
+	return repo.GetDB(ctx).Where("id = ?", userID).Update("nickname", nickname).Error
 }
 
-func (r *UserRepo) SetDeviceHash(ctx context.Context, id, hash string) error {
-	return r.SetDeviceHashWithTx(ctx, r.GetDB(ctx), id, hash)
+func (repo *UserRepo) SetDeviceHash(ctx context.Context, userID, hash string) error {
+	return repo.SetDeviceHashWithTx(ctx, repo.GetDB(ctx), userID, hash)
 }
 
-func (r *UserRepo) SetDeviceHashWithTx(ctx context.Context, tx *gorm.DB, id, hash string) error {
-	return tx.WithContext(ctx).Model(new(model.User)).Where("id = ?", id).Update("device_hash", hash).Error
+func (repo *UserRepo) SetDeviceHashWithTx(ctx context.Context, tx *gorm.DB, userID, hash string) error {
+	return tx.WithContext(ctx).Model(new(model.User)).Where("id = ?", userID).Update("device_hash", hash).Error
 }

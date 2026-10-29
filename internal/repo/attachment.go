@@ -16,27 +16,27 @@ func NewAttachmentRepo(db *gorm.DB) *AttachmentRepo {
 	}
 }
 
-func (r *AttachmentRepo) Create(ctx context.Context, a *model.Attachment) error {
-	return r.CreateWithTx(ctx, r.GetDB(ctx), a)
+func (repo *AttachmentRepo) Create(ctx context.Context, attachment *model.Attachment) error {
+	return repo.CreateWithTx(ctx, repo.GetDB(ctx), attachment)
 }
 
-func (r *AttachmentRepo) CreateWithTx(ctx context.Context, tx *gorm.DB, a *model.Attachment) error {
-	return tx.WithContext(ctx).Model(new(model.Attachment)).Create(a).Error
+func (repo *AttachmentRepo) CreateWithTx(ctx context.Context, tx *gorm.DB, attachment *model.Attachment) error {
+	return tx.WithContext(ctx).Model(new(model.Attachment)).Create(attachment).Error
 }
 
 // Get returns nil when the room has no such attachment.
-func (r *AttachmentRepo) Get(ctx context.Context, roomID, id string) (*model.Attachment, error) {
-	return r.BaseRepo.First(r.GetDB(ctx).Where("id = ? AND room_id = ?", id, roomID))
+func (repo *AttachmentRepo) Get(ctx context.Context, roomID, attachmentID string) (*model.Attachment, error) {
+	return repo.BaseRepo.First(repo.GetDB(ctx).Where("id = ? AND room_id = ?", attachmentID, roomID))
 }
 
-func (r *AttachmentRepo) DeleteByRoom(ctx context.Context, roomID string) error {
-	return r.DeleteByRoomWithTx(ctx, r.GetDB(ctx), roomID)
+func (repo *AttachmentRepo) DeleteByRoom(ctx context.Context, roomID string) error {
+	return repo.DeleteByRoomWithTx(ctx, repo.GetDB(ctx), roomID)
 }
 
-func (r *AttachmentRepo) DeleteByRoomWithTx(ctx context.Context, tx *gorm.DB, roomID string) error {
+func (repo *AttachmentRepo) DeleteByRoomWithTx(ctx context.Context, tx *gorm.DB, roomID string) error {
 	return tx.WithContext(ctx).Model(new(model.Attachment)).Where("room_id = ?", roomID).Delete(&model.Attachment{}).Error
 }
 
-func (r *AttachmentRepo) All(ctx context.Context) ([]model.Attachment, error) {
-	return r.BaseRepo.All(r.GetDB(ctx))
+func (repo *AttachmentRepo) All(ctx context.Context) ([]model.Attachment, error) {
+	return repo.BaseRepo.All(repo.GetDB(ctx))
 }

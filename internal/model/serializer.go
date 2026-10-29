@@ -14,8 +14,8 @@ import (
 // precision), so SQL text comparison matches chronological order.
 const TimeLayout = "2006-01-02T15:04:05.000Z07:00"
 
-// TS formats t for storage and for SQL comparisons.
-func TS(t time.Time) string { return t.UTC().Format(TimeLayout) }
+// TS 将时间格式化为存储和比较格式。
+func TS(timestamp time.Time) string { return timestamp.UTC().Format(TimeLayout) }
 
 func init() {
 	schema.RegisterSerializer("isotime", isoTime{})
@@ -54,8 +54,8 @@ func (isoTime) Scan(ctx context.Context, field *schema.Field, dst reflect.Value,
 	return field.Set(ctx, dst, t)
 }
 
-func (isoTime) Value(_ context.Context, _ *schema.Field, _ reflect.Value, v any) (any, error) {
-	switch t := v.(type) {
+func (isoTime) Value(_ context.Context, _ *schema.Field, _ reflect.Value, value any) (any, error) {
+	switch t := value.(type) {
 	case time.Time:
 		return TS(t), nil
 	case sql.NullTime:
@@ -64,7 +64,7 @@ func (isoTime) Value(_ context.Context, _ *schema.Field, _ reflect.Value, v any)
 		}
 		return TS(t.Time), nil
 	}
-	return nil, fmt.Errorf("isotime: unsupported %T", v)
+	return nil, fmt.Errorf("isotime: unsupported %T", value)
 }
 
 // nullStr is the GORM serializer behind `gorm:"serializer:nullstr"` for
@@ -83,8 +83,8 @@ func (nullStr) Scan(ctx context.Context, field *schema.Field, dst reflect.Value,
 	return fmt.Errorf("nullstr: unsupported %T", dbValue)
 }
 
-func (nullStr) Value(_ context.Context, _ *schema.Field, _ reflect.Value, v any) (any, error) {
-	if s, _ := v.(string); s != "" {
+func (nullStr) Value(_ context.Context, _ *schema.Field, _ reflect.Value, value any) (any, error) {
+	if s, _ := value.(string); s != "" {
 		return s, nil
 	}
 	return nil, nil

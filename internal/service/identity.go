@@ -36,27 +36,27 @@ func (s *IdentityService) Identify(ctx context.Context, credential string) (dto.
 	if credential == "" {
 		return dto.User{}, unauthenticated("需要身份")
 	}
-	u, err := s.users.ByCredentialHash(ctx, model.HashSecret(credential))
+	user, err := s.users.ByCredentialHash(ctx, model.HashSecret(credential))
 	if err != nil {
 		return dto.User{}, err
 	}
-	if u == nil {
+	if user == nil {
 		return dto.User{}, unauthenticated("身份无效")
 	}
-	return dto.User{UserID: u.ID, Nickname: u.Nickname}, nil
+	return dto.User{UserID: user.ID, Nickname: user.Nickname}, nil
 }
 
 // EnsureIdentity reuses the credential's user or creates a new anonymous user.
 // newCredential is non-empty only when a cookie must be (re)issued.
-func (s *IdentityService) EnsureIdentity(ctx context.Context, credential string) (u dto.User, newCredential string, err error) {
-	if u, err = s.Identify(ctx, credential); err == nil {
-		return u, "", nil
+func (s *IdentityService) EnsureIdentity(ctx context.Context, credential string) (user dto.User, newCredential string, err error) {
+	if user, err = s.Identify(ctx, credential); err == nil {
+		return user, "", nil
 	}
 	if apperr.AsAPIError(err).Code != apperr.ApiErrCodeUnauthenticated {
 		return dto.User{}, "", err
 	}
 	newCredential = model.NewSecret()
-	m := model.User{
+	newUser := model.User{
 		Base: model.Base{
 			ID:        model.NewID(),
 			CreatedAt: s.hub.Now(),
@@ -64,8 +64,8 @@ func (s *IdentityService) EnsureIdentity(ctx context.Context, credential string)
 		CredentialHash: model.HashSecret(newCredential),
 		Nickname:       randomNickname(),
 	}
-	if err := s.users.Create(ctx, &m); err != nil {
+	if err := s.users.Create(ctx, &newUser); err != nil {
 		return dto.User{}, "", err
 	}
-	return dto.User{UserID: m.ID, Nickname: m.Nickname}, newCredential, nil
+	return dto.User{UserID: newUser.ID, Nickname: newUser.Nickname}, newCredential, nil
 }

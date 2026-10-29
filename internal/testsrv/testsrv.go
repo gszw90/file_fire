@@ -45,9 +45,9 @@ func (c *Clock) Now() time.Time {
 	return c.t
 }
 
-func (c *Clock) Advance(d time.Duration) {
+func (c *Clock) Advance(duration time.Duration) {
 	c.mu.Lock()
-	c.t = c.t.Add(d)
+	c.t = c.t.Add(duration)
 	c.mu.Unlock()
 }
 
@@ -466,10 +466,10 @@ func (e *Env) DB() *sql.DB {
 }
 
 // Count runs a COUNT-style query and returns the integer.
-func (e *Env) Count(q string, args ...any) int {
+func (e *Env) Count(query string, args ...any) int {
 	var n int
-	if err := e.DB().QueryRow(q, args...).Scan(&n); err != nil {
-		e.T.Fatalf("count %q: %v", q, err)
+	if err := e.DB().QueryRow(query, args...).Scan(&n); err != nil {
+		e.T.Fatalf("count %q: %v", query, err)
 	}
 	return n
 }
@@ -499,8 +499,8 @@ func (c *Client) PutItem(room, batch, upload string, body io.Reader, contentLeng
 	return it, code, apiErr
 }
 
-func jsonBody(v any) io.Reader {
-	j, _ := json.Marshal(v)
+func jsonBody(value any) io.Reader {
+	j, _ := json.Marshal(value)
 	return strings.NewReader(string(j))
 }
 

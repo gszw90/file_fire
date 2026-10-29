@@ -84,9 +84,9 @@ type Hub struct {
 
 // New runs startup recovery over the repositories and files. The caller owns
 // (and closes) both; the hub is not ready until Start.
-func NewHub(cfg config.Config, r *repo.Repos, files *storage.Files, opt Options) (*Hub, error) {
+func NewHub(cfg config.Config, repos *repo.Repos, files *storage.Files, opt Options) (*Hub, error) {
 	h := &Hub{
-		cfg: cfg, repo: r, files: files,
+		cfg: cfg, repo: repos, files: files,
 		now:      opt.Now,
 		log:      opt.Logger,
 		noTimers: opt.NoTimers,
@@ -128,22 +128,22 @@ func (h *Hub) recover() error {
 	if err != nil {
 		return fmt.Errorf("recovery: %w", err)
 	}
-	for _, m := range members {
-		h.rooms.get(m.RoomID).graceUntil[m.UserID] = now.Add(h.cfg.MemberGracePeriod)
+	for _, member := range members {
+		h.rooms.get(member.RoomID).graceUntil[member.UserID] = now.Add(h.cfg.MemberGracePeriod)
 	}
 	rooms, err := h.repo.Room.All(ctx)
 	if err != nil {
 		return fmt.Errorf("recovery: %w", err)
 	}
 	status := map[string]string{}
-	for _, r := range rooms {
-		status[r.ID] = r.Status
+	for _, room := range rooms {
+		status[room.ID] = room.Status
 	}
 	if err := h.reconcileFiles(ctx, status); err != nil {
 		return err
 	}
-	for id, st := range status {
-		if st == model.RoomDestroying {
+	for id, roomStatus := range status {
+		if roomStatus == model.RoomDestroying {
 			h.rooms.get(id).cleanup() // failures are logged and retried by the sweeper
 		} else {
 			h.CheckRoom(ctx, id)
@@ -160,10 +160,13 @@ func (h *Hub) reconcileFiles(ctx context.Context, status map[string]string) erro
 		return err
 	}
 	atts := map[string]model.Attachment{} // "room/id" → attachment
-	for _, a := range all {
-		atts[storage.AttachmentPath(a.RoomID, a.ID)] = a
+	for _, attachment := range all {
+		atts[storage.AttachmentPath(attachment.RoomID, attachment.ID)] = attachment
 	}
-	live := func(room string) bool { st, ok := status[room]; return ok && st != model.RoomDestroying }
+	live := func(room string) bool {
+		roomStatus, ok := status[room]
+		return ok && roomStatus != model.RoomDestroying
+	}
 	root := h.files.Rooms.FS()
 	dirs, err := fs.ReadDir(root, ".")
 	if err != nil {
@@ -193,13 +196,13 @@ func (h *Hub) reconcileFiles(ctx context.Context, status map[string]string) erro
 			h.log.Info("removed orphan upload file", "room_id", d.Name())
 		}
 	}
-	for p, a := range atts {
-		if !live(a.RoomID) {
+	for p, attachment := range atts {
+		if !live(attachment.RoomID) {
 			continue
 		}
 		fi, err := h.files.Rooms.Lstat(p)
-		if err != nil || !fi.Mode().IsRegular() || fi.Size() != a.SizeBytes {
-			return fmt.Errorf("recovery: attachment file missing or damaged (room %s); restore data before starting", a.RoomID)
+		if err != nil || !fi.Mode().IsRegular() || fi.Size() != attachment.SizeBytes {
+			return fmt.Errorf("recovery: attachment file missing or damaged (room %s); restore data before starting", attachment.RoomID)
 		}
 	}
 	return h.repo.Room.ReconcileUsedBytes(ctx)
@@ -218,15 +221,15 @@ func (h *Hub) Now() time.Time { return h.now() }
 func (h *Hub) MessageTime() time.Time { return h.now().UTC().Truncate(time.Millisecond) }
 
 // User returns the user, or unauthenticated when it no longer exists.
-func (h *Hub) User(ctx context.Context, id string) (dto.User, error) {
-	u, err := h.repo.User.ByID(ctx, id)
+func (h *Hub) User(ctx context.Context, userID string) (dto.User, error) {
+	user, err := h.repo.User.ByID(ctx, userID)
 	if err != nil {
 		return dto.User{}, err
 	}
-	if u == nil {
+	if user == nil {
 		return dto.User{}, apperr.Err(apperr.ApiErrCodeUnauthenticated, "身份无效")
 	}
-	return dto.User{UserID: u.ID, Nickname: u.Nickname}, nil
+	return dto.User{UserID: user.ID, Nickname: user.Nickname}, nil
 }
 
 // Stop refuses new work, closes realtime connections and cancels transfers.
@@ -334,12 +337,12 @@ func (h *Hub) Connect(ctx context.Context, userID string) (*Conn, error) {
 	if !h.Ready() {
 		return nil, apperr.Err(apperr.ApiErrCodeStorageUnavailable, "服务未就绪")
 	}
-	u, err := h.User(ctx, userID)
+	user, err := h.User(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
 	id := model.NewID()
-	ready, err := event(EvtConnectionReady, "", "", ReadyPayload{ConnectionID: id, User: u})
+	ready, err := event(EvtConnectionReady, "", "", ReadyPayload{ConnectionID: id, User: user})
 	if err != nil {
 		return nil, err
 	}
@@ -350,29 +353,29 @@ func (h *Hub) Connect(ctx context.Context, userID string) (*Conn, error) {
 }
 
 // Disconnect removes the connection from all rooms (idempotent).
-func (h *Hub) Disconnect(c *Conn) {
+func (h *Hub) Disconnect(conn *Conn) {
 	// 断线清理不能随连接取消。
 	ctx := context.Background()
 
-	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
+	conn.mu.Lock()
+	if conn.closed {
+		conn.mu.Unlock()
 		return
 	}
-	c.closed = true
-	rooms := make([]string, 0, len(c.rooms))
-	for id := range c.rooms {
+	conn.closed = true
+	rooms := make([]string, 0, len(conn.rooms))
+	for id := range conn.rooms {
 		rooms = append(rooms, id)
 	}
-	c.mu.Unlock()
-	c.closeDone()
+	conn.mu.Unlock()
+	conn.closeDone()
 
-	h.conns.remove(c)
+	h.conns.remove(conn)
 
 	for _, id := range rooms {
 		rt := h.rooms.get(id)
 		rt.mu.Lock()
-		rt.dropConnLocked(ctx, c)
+		rt.dropConnLocked(ctx, conn)
 		if !h.stopping.Load() {
 			rt.broadcastSnapshot(ctx)
 		}
@@ -381,9 +384,9 @@ func (h *Hub) Disconnect(c *Conn) {
 }
 
 // kill closes a slow connection. Cleanup runs outside the caller's locks.
-func (h *Hub) kill(c *Conn) {
-	c.closeDone()
-	go h.Disconnect(c)
+func (h *Hub) kill(conn *Conn) {
+	conn.closeDone()
+	go h.Disconnect(conn)
 }
 
 // schedule runs CheckRoom for roomID at (or shortly after) at. Callbacks are
@@ -431,18 +434,18 @@ func (h *Hub) Sweep(ctx context.Context) {
 		h.log.Error("sweep failed", "err", err)
 		return
 	}
-	for _, r := range rooms {
-		if r.Status == model.RoomDestroying {
-			h.rooms.get(r.ID).cleanup()
+	for _, room := range rooms {
+		if room.Status == model.RoomDestroying {
+			h.rooms.get(room.ID).cleanup()
 		} else {
-			h.CheckRoom(ctx, r.ID)
+			h.CheckRoom(ctx, room.ID)
 		}
 	}
 	for _, rt := range h.rooms.all() {
 		rt.mu.Lock()
 		retry := rt.destroying && !rt.cleaning
-		for id, b := range rt.batches {
-			if !b.active && time.Since(b.finishedAt) > finishedBatchTTL {
+		for id, uploadBatch := range rt.batches {
+			if !uploadBatch.active && time.Since(uploadBatch.finishedAt) > finishedBatchTTL {
 				delete(rt.batches, id)
 			}
 		}
@@ -472,19 +475,19 @@ func (h *Hub) encode(typ, roomID string, payload any) []byte {
 
 // send never blocks: a full queue closes the connection and the client
 // refills from history.
-func (h *Hub) send(c *Conn, msg []byte) {
+func (h *Hub) send(conn *Conn, msg []byte) {
 	if msg == nil {
 		return
 	}
 	select {
-	case <-c.done:
+	case <-conn.done:
 		return
 	default:
 	}
 	select {
-	case c.out <- msg:
+	case conn.out <- msg:
 	default:
-		h.kill(c)
+		h.kill(conn)
 	}
 }
 
@@ -497,8 +500,8 @@ func (h *Hub) sendUser(userID string, msg []byte) {
 // roomsChanged tells every connection of the users to refetch GET /api/rooms.
 func (h *Hub) roomsChanged(userIDs ...string) {
 	msg := h.encode(EvtRoomsChanged, "", struct{}{})
-	for _, u := range slices.Compact(slices.Sorted(slices.Values(userIDs))) {
-		h.sendUser(u, msg)
+	for _, userID := range slices.Compact(slices.Sorted(slices.Values(userIDs))) {
+		h.sendUser(userID, msg)
 	}
 }
 
@@ -508,10 +511,10 @@ func (h *Hub) OnlineCount(ctx context.Context, roomID string) (int, error) {
 	rt := h.rooms.get(roomID)
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	ms, err := h.repo.Member.List(ctx, rt.id)
+	members, err := h.repo.Member.List(ctx, rt.id)
 	n := 0
-	for _, m := range ms {
-		if rt.displayOnline(m) {
+	for _, member := range members {
+		if rt.displayOnline(member) {
 			n++
 		}
 	}
@@ -566,9 +569,9 @@ func (h *Hub) deviceHash(deviceID string) (string, error) {
 	if deviceID == "" || len(deviceID) > maxDeviceIDLen {
 		return "", apperr.ErrInvalid("设备信息无效")
 	}
-	m := hmac.New(sha256.New, h.files.DeviceKey)
-	m.Write([]byte(deviceID))
-	return hex.EncodeToString(m.Sum(nil)), nil
+	mac := hmac.New(sha256.New, h.files.DeviceKey)
+	mac.Write([]byte(deviceID))
+	return hex.EncodeToString(mac.Sum(nil)), nil
 }
 
 // Commands. The operator is always the connection's user; the command table
@@ -623,14 +626,14 @@ func (h *Hub) rename(ctx context.Context, cmd Cmd, nickname string) error {
 	if err != nil {
 		return err
 	}
-	u := cmd.Conn.UserID
-	if err := h.repo.User.SetNickname(ctx, u, n); err != nil {
+	userID := cmd.Conn.UserID
+	if err := h.repo.User.SetNickname(ctx, userID, n); err != nil {
 		return err
 	}
-	payload := dto.User{UserID: u, Nickname: n}
+	payload := dto.User{UserID: userID, Nickname: n}
 	h.ack(cmd, "", payload)
-	h.sendUser(u, h.encode(EvtUserRenamed, "", payload))
-	rooms, err := h.repo.Member.RoomIDs(ctx, u)
+	h.sendUser(userID, h.encode(EvtUserRenamed, "", payload))
+	rooms, err := h.repo.Member.RoomIDs(ctx, userID)
 	if err != nil {
 		return nil // rename itself succeeded; snapshots refresh on next change
 	}
@@ -663,9 +666,9 @@ func (h *Hub) CreateBatch(ctx context.Context, userID, roomID string, req dto.Ba
 	if !conn.subscribed(roomID) {
 		return dto.UploadBatch{}, false, apperr.Err(apperr.ApiErrCodeInvalidConnection, "连接未进入该会话")
 	}
-	for _, b := range rt.batches {
-		if b.conn == conn && b.submissionID == req.SubmissionID {
-			return b.wire(), false, nil
+	for _, uploadBatch := range rt.batches {
+		if uploadBatch.conn == conn && uploadBatch.submissionID == req.SubmissionID {
+			return uploadBatch.wire(), false, nil
 		}
 	}
 	if rt.active[userID] != nil {
@@ -675,14 +678,14 @@ func (h *Hub) CreateBatch(ctx context.Context, userID, roomID string, req dto.Ba
 	if err != nil {
 		return dto.UploadBatch{}, false, err
 	}
-	b := &batch{id: model.NewID(), userID: userID, submissionID: req.SubmissionID, conn: conn, active: true}
-	for _, it := range items {
-		b.items = append(b.items, &item{UploadItem: it})
+	uploadBatch := &batch{id: model.NewID(), userID: userID, submissionID: req.SubmissionID, conn: conn, active: true}
+	for _, uploadItem := range items {
+		uploadBatch.items = append(uploadBatch.items, &item{UploadItem: uploadItem})
 	}
-	rt.batches[b.id] = b
-	rt.active[userID] = b
+	rt.batches[uploadBatch.id] = uploadBatch
+	rt.active[userID] = uploadBatch
 	rt.broadcastSnapshot(ctx)
-	return b.wire(), true, nil
+	return uploadBatch.wire(), true, nil
 }
 
 // GetBatch returns the batch state, used when an item result is uncertain.
@@ -690,11 +693,11 @@ func (h *Hub) GetBatch(ctx context.Context, userID, roomID, batchID string) (dto
 	rt := h.rooms.get(roomID)
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	b, err := rt.findBatch(ctx, userID, batchID)
+	uploadBatch, err := rt.findBatch(ctx, userID, batchID)
 	if err != nil {
 		return dto.UploadBatch{}, err
 	}
-	return b.wire(), nil
+	return uploadBatch.wire(), nil
 }
 
 // CompleteBatch ends the batch and releases the lock (idempotent).
@@ -702,77 +705,76 @@ func (h *Hub) CompleteBatch(ctx context.Context, userID, roomID, batchID string)
 	rt := h.rooms.get(roomID)
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	b, err := rt.findBatch(ctx, userID, batchID)
+	uploadBatch, err := rt.findBatch(ctx, userID, batchID)
 	if err != nil {
 		return err
 	}
-	if b.active {
-		b.cancel(rt, apperr.ErrInvalid("批次已结束"))
+	if uploadBatch.active {
+		uploadBatch.cancel(rt, apperr.ErrInvalid("批次已结束"))
 		rt.broadcastSnapshot(ctx)
 	}
 	return nil
 }
 
-// BeginItem enforces order, page and capacity, then reserves the size. done is
-// set instead of u if the item already succeeded; declared is -1 if unknown.
-func (h *Hub) BeginItem(ctx context.Context, userID string, req dto.PutItemRequest, declared int64) (u *ItemUpload, done *dto.UploadItem, err error) {
+// BeginItem 校验上传约束，成功项通过 done 返回。
+func (h *Hub) BeginItem(ctx context.Context, userID string, req dto.PutItemRequest, declared int64) (upload *ItemUpload, done *dto.UploadItem, err error) {
 	rt := h.rooms.get(req.RoomID)
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	b, err := rt.findBatch(ctx, userID, req.BatchID)
+	uploadBatch, err := rt.findBatch(ctx, userID, req.BatchID)
 	if err != nil {
 		return nil, nil, err
 	}
 	idx := -1
-	for i, it := range b.items {
-		if it.UploadID == req.UploadID {
+	for i, uploadItem := range uploadBatch.items {
+		if uploadItem.UploadID == req.UploadID {
 			idx = i
 		}
 	}
 	if idx < 0 {
 		return nil, nil, apperr.Err(apperr.ApiErrCodeUploadBatchNotFound, "上传项不存在")
 	}
-	it := b.items[idx]
-	if it.Status == dto.ItemSucceeded {
-		return nil, new(it.UploadItem), nil
+	uploadItem := uploadBatch.items[idx]
+	if uploadItem.Status == dto.ItemSucceeded {
+		return nil, new(uploadItem.UploadItem), nil
 	}
-	if !b.active {
+	if !uploadBatch.active {
 		return nil, nil, apperr.Err(apperr.ApiErrCodeUploadBatchNotFound, "上传批次已结束")
 	}
-	if it.Status == dto.ItemUploading {
+	if uploadItem.Status == dto.ItemUploading {
 		return nil, nil, apperr.Err(apperr.ApiErrCodeUploadItemBusy, "该附件正在上传")
 	}
-	for j, other := range b.items {
+	for j, other := range uploadBatch.items {
 		if (j < idx && (other.Status == dto.ItemPending || other.Status == dto.ItemUploading)) || (j > idx && other.started) {
 			return nil, nil, apperr.Err(apperr.ApiErrCodeUploadOutOfOrder, "请按顺序上传")
 		}
 	}
-	if !b.conn.subscribed(req.RoomID) {
+	if !uploadBatch.conn.subscribed(req.RoomID) {
 		return nil, nil, apperr.Err(apperr.ApiErrCodeInvalidConnection, "上传页面已断开")
 	}
-	r, err := h.repo.Room.Get(ctx, req.RoomID)
-	if err != nil || r == nil {
+	room, err := h.repo.Room.Get(ctx, req.RoomID)
+	if err != nil || room == nil {
 		return nil, nil, apperr.Err(apperr.ApiErrCodeStorageUnavailable, "存储暂时不可用")
 	}
 	streamCtx, cancel := context.WithCancel(ctx)
-	a := &attempt{size: it.SizeBytes, cancel: cancel}
-	fail := func(e *apperr.APIError) (*ItemUpload, *dto.UploadItem, error) {
+	attempt := &attempt{size: uploadItem.SizeBytes, cancel: cancel}
+	fail := func(reserveErr *apperr.APIError) (*ItemUpload, *dto.UploadItem, error) {
 		cancel()
-		it.started = true
-		it.Status, it.Error, it.Message = dto.ItemFailed, e, nil
-		return nil, nil, e
+		uploadItem.started = true
+		uploadItem.Status, uploadItem.Error, uploadItem.Message = dto.ItemFailed, reserveErr, nil
+		return nil, nil, reserveErr
 	}
-	if declared >= 0 && declared != it.SizeBytes {
+	if declared >= 0 && declared != uploadItem.SizeBytes {
 		return fail(apperr.ErrInvalid("文件大小与声明不符"))
 	}
-	if e := rt.reserveLocked(r, a); e != nil {
-		return fail(e)
+	if reserveErr := rt.reserveLocked(room, attempt); reserveErr != nil {
+		return fail(reserveErr)
 	}
-	it.started, it.att = true, a
-	it.Status, it.Error = dto.ItemUploading, nil
+	uploadItem.started, uploadItem.att = true, attempt
+	uploadItem.Status, uploadItem.Error = dto.ItemUploading, nil
 	rt.writers.Add(1)
-	return &ItemUpload{h: h, rt: rt, b: b, it: it, a: a, UserID: userID, RoomID: req.RoomID, Ctx: streamCtx,
-		Name: it.Name, ClientMessageID: it.ClientMessageID, SubmissionID: b.submissionID, Size: it.SizeBytes}, nil, nil
+	return &ItemUpload{h: h, rt: rt, b: uploadBatch, it: uploadItem, a: attempt, UserID: userID, RoomID: req.RoomID, Ctx: streamCtx,
+		Name: uploadItem.Name, ClientMessageID: uploadItem.ClientMessageID, SubmissionID: uploadBatch.submissionID, Size: uploadItem.SizeBytes}, nil, nil
 }
 
 // Discard removes a file that ended up unreferenced; a failed removal is

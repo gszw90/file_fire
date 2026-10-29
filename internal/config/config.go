@@ -38,7 +38,7 @@ type Config struct {
 
 // Default returns the documented defaults with DataDir relative to dir.
 func Default(dir string) Config {
-	c := Config{
+	cfg := Config{
 		Port:                8080,
 		ListenAddr:          ":8080",
 		PublicURL:           "http://localhost:8080",
@@ -50,8 +50,8 @@ func Default(dir string) Config {
 		SweepRoomInterval:   10 * time.Second,
 		EmptyRetention:      7 * 24 * time.Hour,
 	}
-	c.setAddresses(localIPs())
-	return c
+	cfg.setAddresses(localIPs())
+	return cfg
 }
 
 type rawConfig struct {
@@ -82,93 +82,93 @@ func Load(path string) (Config, error) {
 }
 
 // Parse parses YAML; relative paths resolve against dir.
-func Parse(b []byte, dir string) (Config, error) {
+func Parse(data []byte, dir string) (Config, error) {
 	var raw rawConfig
-	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&raw); err != nil && !errors.Is(err, io.EOF) {
 		return Config{}, fmt.Errorf("config: %w", err)
 	}
-	c := Default(dir)
+	cfg := Default(dir)
 	if raw.Port != nil {
 		if *raw.Port < 1 || *raw.Port > 65535 {
 			return Config{}, errors.New("config: port must be an integer between 1 and 65535")
 		}
-		c.Port = int(*raw.Port)
+		cfg.Port = int(*raw.Port)
 	}
 	if raw.DataDir != nil {
 		if *raw.DataDir == "" {
 			return Config{}, errors.New("config: data_dir must not be empty")
 		}
-		c.DataDir = *raw.DataDir
-		if !filepath.IsAbs(c.DataDir) {
-			c.DataDir = filepath.Join(dir, c.DataDir)
+		cfg.DataDir = *raw.DataDir
+		if !filepath.IsAbs(cfg.DataDir) {
+			cfg.DataDir = filepath.Join(dir, cfg.DataDir)
 		}
 	}
 	if raw.MaxFileBytes != nil {
-		c.MaxFileBytes = int64(*raw.MaxFileBytes)
+		cfg.MaxFileBytes = int64(*raw.MaxFileBytes)
 	}
 	if raw.MaxRoomBytes != nil {
-		c.MaxRoomBytes = int64(*raw.MaxRoomBytes)
+		cfg.MaxRoomBytes = int64(*raw.MaxRoomBytes)
 	}
 	var err error
 	if raw.MemberGracePeriod != nil {
-		if c.MemberGracePeriod, err = parsePositiveDuration("member_grace_period", *raw.MemberGracePeriod); err != nil {
+		if cfg.MemberGracePeriod, err = parsePositiveDuration("member_grace_period", *raw.MemberGracePeriod); err != nil {
 			return Config{}, err
 		}
 	}
 	if raw.OwnerOfflineTimeout != nil {
-		if c.OwnerOfflineTimeout, err = parsePositiveDuration("owner_offline_timeout", *raw.OwnerOfflineTimeout); err != nil {
+		if cfg.OwnerOfflineTimeout, err = parsePositiveDuration("owner_offline_timeout", *raw.OwnerOfflineTimeout); err != nil {
 			return Config{}, err
 		}
 	}
 	if raw.SweepRoomInterval != nil {
-		if c.SweepRoomInterval, err = parsePositiveDuration("sweep_room_interval", *raw.SweepRoomInterval); err != nil {
+		if cfg.SweepRoomInterval, err = parsePositiveDuration("sweep_room_interval", *raw.SweepRoomInterval); err != nil {
 			return Config{}, err
 		}
 	}
 	if raw.EmptyRetentionDays != nil {
-		d := int64(*raw.EmptyRetentionDays)
-		if d <= 0 {
+		retentionDays := int64(*raw.EmptyRetentionDays)
+		if retentionDays <= 0 {
 			return Config{}, errors.New("config: empty_retention_days must be a positive integer")
 		}
-		if d > int64(math.MaxInt64/int64(24*time.Hour)) {
+		if retentionDays > int64(math.MaxInt64/int64(24*time.Hour)) {
 			return Config{}, errors.New("config: empty_retention_days overflows")
 		}
-		c.EmptyRetention = time.Duration(d) * 24 * time.Hour
+		cfg.EmptyRetention = time.Duration(retentionDays) * 24 * time.Hour
 	}
 	if raw.TLSCertFile != nil {
-		c.TLSCertFile = *raw.TLSCertFile
+		cfg.TLSCertFile = *raw.TLSCertFile
 	}
 	if raw.TLSKeyFile != nil {
-		c.TLSKeyFile = *raw.TLSKeyFile
+		cfg.TLSKeyFile = *raw.TLSKeyFile
 	}
-	for _, p := range []*string{&c.TLSCertFile, &c.TLSKeyFile} {
-		if *p != "" && !filepath.IsAbs(*p) {
-			*p = filepath.Join(dir, *p)
+	for _, tlsPath := range []*string{&cfg.TLSCertFile, &cfg.TLSKeyFile} {
+		if *tlsPath != "" && !filepath.IsAbs(*tlsPath) {
+			*tlsPath = filepath.Join(dir, *tlsPath)
 		}
 	}
-	c.setAddresses(localIPs())
-	return c, c.validate()
+	cfg.setAddresses(localIPs())
+	return cfg, cfg.validate()
 }
 
 // strictInt accepts only YAML integers; yaml.v3 would otherwise truncate 1.5.
 type strictInt int64
 
-func (i *strictInt) UnmarshalYAML(n *yaml.Node) error {
-	if n.Kind != yaml.ScalarNode || n.Tag != "!!int" {
-		return fmt.Errorf("line %d: expected an integer, got %q", n.Line, n.Value)
+func (i *strictInt) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.ScalarNode || node.Tag != "!!int" {
+		return fmt.Errorf("line %d: expected an integer, got %q", node.Line, node.Value)
 	}
 	var v int64
-	if err := n.Decode(&v); err != nil {
+	if err := node.Decode(&v); err != nil {
 		return err
 	}
 	*i = strictInt(v)
 	return nil
 }
 
-func parsePositiveDuration(name, s string) (time.Duration, error) {
-	d, err := time.ParseDuration(s)
+func parsePositiveDuration(name, value string) (time.Duration, error) {
+	d, err := time.ParseDuration(value)
 	if err != nil {
 		return 0, fmt.Errorf("config: %s: %w", name, err)
 	}

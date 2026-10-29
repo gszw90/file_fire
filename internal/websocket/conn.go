@@ -42,24 +42,24 @@ func newConnMgr() *connMgr {
 	return &connMgr{byID: map[string]*Conn{}, byUser: map[string]map[*Conn]struct{}{}}
 }
 
-func (m *connMgr) add(c *Conn) {
+func (m *connMgr) add(conn *Conn) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.byID[c.ID] = c
-	if m.byUser[c.UserID] == nil {
-		m.byUser[c.UserID] = map[*Conn]struct{}{}
+	m.byID[conn.ID] = conn
+	if m.byUser[conn.UserID] == nil {
+		m.byUser[conn.UserID] = map[*Conn]struct{}{}
 	}
-	m.byUser[c.UserID][c] = struct{}{}
+	m.byUser[conn.UserID][conn] = struct{}{}
 }
 
-func (m *connMgr) remove(c *Conn) {
+func (m *connMgr) remove(conn *Conn) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.byID, c.ID)
-	if cs := m.byUser[c.UserID]; cs != nil {
-		delete(cs, c)
+	delete(m.byID, conn.ID)
+	if cs := m.byUser[conn.UserID]; cs != nil {
+		delete(cs, conn)
 		if len(cs) == 0 {
-			delete(m.byUser, c.UserID)
+			delete(m.byUser, conn.UserID)
 		}
 	}
 }

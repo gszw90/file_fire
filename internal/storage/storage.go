@@ -151,7 +151,7 @@ func (d *Files) Remove(name string) error {
 func (d *Files) RemoveRoom(roomID string) error { return d.Rooms.RemoveAll(roomID) }
 
 // SyncAndClose flushes a written file to stable storage.
-func SyncAndClose(f *os.File) error {
-	err := f.Sync()
-	return errors.Join(err, f.Close())
+func SyncAndClose(file *os.File) error {
+	err := file.Sync()
+	return errors.Join(err, file.Close())
 }

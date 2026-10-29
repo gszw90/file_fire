@@ -105,11 +105,11 @@ var commands = map[string]struct {
 func invalid() error { return apperr.ErrInvalid("命令参数无效") }
 
 // decode requires a JSON object payload.
-func decode(p json.RawMessage, v any) error {
-	if !bytes.HasPrefix(bytes.TrimSpace(p), []byte("{")) {
+func decode(payload json.RawMessage, target any) error {
+	if !bytes.HasPrefix(bytes.TrimSpace(payload), []byte("{")) {
 		return invalid()
 	}
-	return json.Unmarshal(p, v)
+	return json.Unmarshal(payload, target)
 }
 
 func bannedErr(expires time.Time) *apperr.APIError {
@@ -136,12 +136,12 @@ func validText(text string) error {
 	return nil
 }
 
-func validNickname(n string) (string, error) {
-	n = strings.TrimSpace(n)
-	if c := utf8.RuneCountInString(n); c < 1 || c > 64 {
+func validNickname(nickname string) (string, error) {
+	nickname = strings.TrimSpace(nickname)
+	if c := utf8.RuneCountInString(nickname); c < 1 || c > 64 {
 		return "", apperr.ErrInvalid("昵称需为 1-64 个字符")
 	}
-	return n, nil
+	return nickname, nil
 }
 
 // ValidClientID checks client message/submission ids: 1..128 opaque bytes.

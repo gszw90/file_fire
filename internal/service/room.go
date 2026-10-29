@@ -24,15 +24,15 @@ func (s *RoomService) ListRooms(ctx context.Context, userID string) ([]dto.RoomS
 		return nil, err
 	}
 	out := []dto.RoomSummary{}
-	for _, r := range rooms {
-		if s.hub.Expired(r.EmptySince) {
+	for _, room := range rooms {
+		if s.hub.Expired(room.EmptySince) {
 			continue
 		}
-		sum := dto.RoomSummary{RoomID: r.RoomID, Name: r.Name, OwnerID: dto.Ptr(r.OwnerID), LastMessageAt: dto.TimePtr(r.LastMessageAt)}
-		if sum.OnlineCount, err = s.hub.OnlineCount(ctx, r.RoomID); err != nil {
+		summary := dto.RoomSummary{RoomID: room.RoomID, Name: room.Name, OwnerID: dto.Ptr(room.OwnerID), LastMessageAt: dto.TimePtr(room.LastMessageAt)}
+		if summary.OnlineCount, err = s.hub.OnlineCount(ctx, room.RoomID); err != nil {
 			return nil, err
 		}
-		out = append(out, sum)
+		out = append(out, summary)
 	}
 	return out, nil
 }

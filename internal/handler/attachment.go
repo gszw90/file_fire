@@ -30,27 +30,27 @@ func (h *AttachmentHandler) serve(c *gin.Context, preview bool) {
 	if !bindRequest(c, &req, false) {
 		return
 	}
-	w := &idleWriter{ResponseWriter: c.Writer, rc: http.NewResponseController(c.Writer)}
-	d, err := h.svc.OpenAttachment(c.Request.Context(), middleware.UserOf(c).UserID, req.RoomID, req.AttachmentID, preview)
+	writer := &idleWriter{ResponseWriter: c.Writer, rc: http.NewResponseController(c.Writer)}
+	download, err := h.svc.OpenAttachment(c.Request.Context(), middleware.UserOf(c).UserID, req.RoomID, req.AttachmentID, preview)
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	defer d.Close()
-	defer context.AfterFunc(d.Ctx, w.stop)()
-	hd := w.Header()
-	hd.Set("X-Content-Type-Options", "nosniff")
-	hd.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	defer download.Close()
+	defer context.AfterFunc(download.Ctx, writer.stop)()
+	headers := writer.Header()
+	headers.Set("X-Content-Type-Options", "nosniff")
+	headers.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	disposition := "attachment"
-	ctype := "application/octet-stream"
+	contentType := "application/octet-stream"
 	if preview {
-		disposition, ctype = "inline", d.MediaType
+		disposition, contentType = "inline", download.MediaType
 	}
-	cd := mime.FormatMediaType(disposition, map[string]string{"filename": d.Name})
-	if cd == "" {
-		cd = disposition
+	contentDisposition := mime.FormatMediaType(disposition, map[string]string{"filename": download.Name})
+	if contentDisposition == "" {
+		contentDisposition = disposition
 	}
-	hd.Set("Content-Disposition", cd)
-	hd.Set("Content-Type", ctype)
-	http.ServeContent(w, c.Request, "", d.ModTime, d.File)
+	headers.Set("Content-Disposition", contentDisposition)
+	headers.Set("Content-Type", contentType)
+	http.ServeContent(writer, c.Request, "", download.ModTime, download.File)
 }

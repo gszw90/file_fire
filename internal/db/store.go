@@ -56,8 +56,8 @@ func Open(path string) (*gorm.DB, error) {
 }
 
 // Close closes the connection behind g.
-func Close(g *gorm.DB) error {
-	conn, err := g.DB()
+func Close(db *gorm.DB) error {
+	conn, err := db.DB()
 	if err != nil {
 		return err
 	}

@@ -45,11 +45,11 @@ type transfer struct {
 	cancel context.CancelFunc
 }
 
-func newRoom(h *Hub, id string, pick func(int) int) *Room {
+func newRoom(hub *Hub, roomID string, pick func(int) int) *Room {
 	return &Room{
-		id:         id,
+		id:         roomID,
 		pick:       pick,
-		hub:        h,
+		hub:        hub,
 		subs:       map[string]map[*Conn]struct{}{},
 		graceUntil: map[string]time.Time{},
 		batches:    map[string]*batch{},
@@ -62,22 +62,22 @@ func (rt *Room) actualOnline(userID string) bool { return len(rt.subs[userID]) >
 
 // cancelAll aborts every upload and download of the room.
 func (rt *Room) cancelAll() {
-	for _, b := range rt.active {
-		b.cancel(rt, apperr.ErrRoomDestroyed())
+	for _, uploadBatch := range rt.active {
+		uploadBatch.cancel(rt, apperr.ErrRoomDestroyed())
 	}
-	for t := range rt.transfers {
-		t.cancel()
+	for download := range rt.transfers {
+		download.cancel()
 	}
 }
 
 // cancelUser aborts the uploads and downloads of one user.
 func (rt *Room) cancelUser(userID string) {
-	if b := rt.active[userID]; b != nil {
-		b.cancel(rt, apperr.ErrNotMember())
+	if uploadBatch := rt.active[userID]; uploadBatch != nil {
+		uploadBatch.cancel(rt, apperr.ErrNotMember())
 	}
-	for t := range rt.transfers {
-		if t.userID == userID {
-			t.cancel()
+	for download := range rt.transfers {
+		if download.userID == userID {
+			download.cancel()
 		}
 	}
 }
@@ -86,11 +86,11 @@ func (rt *Room) cancelUser(userID string) {
 // ctx is done when leave, kick or destroy stops it; remove unregisters it.
 func (rt *Room) AddTransfer(userID string) (ctx context.Context, remove func()) {
 	ctx, cancel := context.WithCancel(context.Background())
-	t := &transfer{userID: userID, cancel: cancel}
-	rt.transfers[t] = struct{}{}
+	download := &transfer{userID: userID, cancel: cancel}
+	rt.transfers[download] = struct{}{}
 	return ctx, func() {
 		rt.mu.Lock()
-		delete(rt.transfers, t)
+		delete(rt.transfers, download)
 		rt.mu.Unlock()
 		cancel()
 	}
@@ -99,9 +99,9 @@ func (rt *Room) AddTransfer(userID string) (ctx context.Context, remove func()) 
 // actualOnlineUsers lists users with at least one subscribed connection, sorted.
 func (rt *Room) actualOnlineUsers(exclude string) []string {
 	var out []string
-	for u, cs := range rt.subs {
-		if len(cs) > 0 && u != exclude {
-			out = append(out, u)
+	for userID, connections := range rt.subs {
+		if len(connections) > 0 && userID != exclude {
+			out = append(out, userID)
 		}
 	}
 	slices.Sort(out)
@@ -109,12 +109,12 @@ func (rt *Room) actualOnlineUsers(exclude string) []string {
 }
 
 // dropConnBatches ends the connection's active batch and forgets its results.
-func (rt *Room) dropConnBatches(c *Conn) {
-	if b := rt.active[c.UserID]; b != nil && b.conn == c {
-		b.cancel(rt, apperr.Err(apperr.ApiErrCodeInvalidConnection, "上传页面已断开"))
+func (rt *Room) dropConnBatches(conn *Conn) {
+	if uploadBatch := rt.active[conn.UserID]; uploadBatch != nil && uploadBatch.conn == conn {
+		uploadBatch.cancel(rt, apperr.Err(apperr.ApiErrCodeInvalidConnection, "上传页面已断开"))
 	}
-	for id, b := range rt.batches {
-		if b.conn == c {
+	for id, uploadBatch := range rt.batches {
+		if uploadBatch.conn == conn {
 			delete(rt.batches, id)
 		}
 	}
@@ -126,21 +126,21 @@ func (rt *Room) dropConnBatches(c *Conn) {
 // transaction so no room can exist without an owner or a way in.
 func (rt *Room) create(ctx context.Context, cmd Cmd) error {
 	h := rt.hub
-	u := cmd.Conn.UserID
+	userID := cmd.Conn.UserID
 	id := rt.id
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	now := h.now()
 	var url string
 	err := h.repo.Room.Transaction(ctx, func(tx *gorm.DB) error {
-		if err := h.repo.Room.CreateWithTx(ctx, tx, &model.Room{Base: model.Base{ID: id, CreatedAt: now}, OwnerID: u, Status: model.RoomActive}); err != nil {
+		if err := h.repo.Room.CreateWithTx(ctx, tx, &model.Room{Base: model.Base{ID: id, CreatedAt: now}, OwnerID: userID, Status: model.RoomActive}); err != nil {
 			return err
 		}
-		if err := h.repo.Member.CreateWithTx(ctx, tx, &model.Member{Base: model.Base{ID: model.NewID(), CreatedAt: now}, RoomID: id, UserID: u, JoinedAt: now}); err != nil {
+		if err := h.repo.Member.CreateWithTx(ctx, tx, &model.Member{Base: model.Base{ID: model.NewID(), CreatedAt: now}, RoomID: id, UserID: userID, JoinedAt: now}); err != nil {
 			return err
 		}
 		var err error
-		url, err = h.newInvite(ctx, tx, id, u)
+		url, err = h.newInvite(ctx, tx, id, userID)
 		return err
 	})
 	if err != nil {
@@ -151,7 +151,7 @@ func (rt *Room) create(ctx context.Context, cmd Cmd) error {
 	}
 	h.ack(cmd, id, RoomCreatedPayload{RoomID: id, InviteURL: url})
 	rt.broadcastSnapshot(ctx)
-	h.roomsChanged(u)
+	h.roomsChanged(userID)
 	return nil
 }
 
@@ -179,24 +179,24 @@ func (rt *Room) resumeLocked(ctx context.Context, cmd Cmd) error {
 // room lose access. An owner leaving starts the ownership election.
 func (rt *Room) leave(ctx context.Context, cmd Cmd) error {
 	h := rt.hub
-	u := cmd.Conn.UserID
+	userID := cmd.Conn.UserID
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	r, err := rt.requireMember(ctx, u)
+	room, err := rt.requireMember(ctx, userID)
 	if err != nil {
 		return err
 	}
 	now := h.now()
 	err = h.repo.Member.Transaction(ctx, func(tx *gorm.DB) error {
-		if err := h.repo.Member.DeleteWithTx(ctx, tx, rt.id, u); err != nil {
+		if err := h.repo.Member.DeleteWithTx(ctx, tx, rt.id, userID); err != nil {
 			return err
 		}
-		if err := h.repo.Election.MemberGoneWithTx(ctx, tx, rt.id, u); err != nil {
+		if err := h.repo.Election.MemberGoneWithTx(ctx, tx, rt.id, userID); err != nil {
 			return err
 		}
-		if r.OwnerID == u {
+		if room.OwnerID == userID {
 			// The leaving owner's pages are removed below, so exclude them from "online".
-			return rt.startElectionTx(ctx, tx, now, u)
+			return rt.startElectionTx(ctx, tx, now, userID)
 		}
 		return nil
 	})
@@ -204,11 +204,11 @@ func (rt *Room) leave(ctx context.Context, cmd Cmd) error {
 		return err
 	}
 	h.ack(cmd, rt.id, struct{}{})
-	rt.removeMemberConnsLocked(u, h.encode(EvtMemberRemoved, rt.id, MemberRemovedPayload{Reason: "left"}))
+	rt.removeMemberConnsLocked(userID, h.encode(EvtMemberRemoved, rt.id, MemberRemovedPayload{Reason: "left"}))
 	rt.markEmptyIfNoneOnlineLocked(ctx, now)
 	rt.advanceElectionLocked(ctx)
 	rt.broadcastSnapshot(ctx)
-	h.roomsChanged(u)
+	h.roomsChanged(userID)
 	return nil
 }
 
@@ -217,24 +217,24 @@ func (rt *Room) leave(ctx context.Context, cmd Cmd) error {
 // nothing.
 func (rt *Room) join(ctx context.Context, cmd Cmd, secret, deviceID string) error {
 	h := rt.hub
-	u := cmd.Conn.UserID
+	userID := cmd.Conn.UserID
 	dh, err := h.deviceHash(deviceID)
 	if err != nil {
 		return err
 	}
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	r, err := h.repo.Room.Get(ctx, rt.id)
+	room, err := h.repo.Room.Get(ctx, rt.id)
 	if err != nil {
 		return err
 	}
-	if r == nil {
+	if room == nil {
 		return apperr.ErrRoomNotFound()
 	}
-	if err := rt.checkAlive(ctx, r); err != nil {
+	if err := rt.checkAlive(ctx, room); err != nil {
 		return err
 	}
-	member, err := h.repo.Member.Exists(ctx, rt.id, u)
+	member, err := h.repo.Member.Exists(ctx, rt.id, userID)
 	if err != nil {
 		return err
 	}
@@ -252,23 +252,23 @@ func (rt *Room) join(ctx context.Context, cmd Cmd, secret, deviceID string) erro
 		return inviteUsed()
 	}
 	now := h.now()
-	if exp, err := h.repo.Ban.ActiveExpiry(ctx, rt.id, u, dh, now); err != nil {
+	if exp, err := h.repo.Ban.ActiveExpiry(ctx, rt.id, userID, dh, now); err != nil {
 		return err
 	} else if exp != nil {
 		return bannedErr(*exp)
 	}
 	err = h.repo.Invitation.Transaction(ctx, func(tx *gorm.DB) error {
-		ok, err := h.repo.Invitation.ConsumeWithTx(ctx, tx, &model.Invitation{Base: model.Base{ID: inv.ID}, ConsumedBy: u, ConsumedAt: model.NullTime(now)})
+		ok, err := h.repo.Invitation.ConsumeWithTx(ctx, tx, &model.Invitation{Base: model.Base{ID: inv.ID}, ConsumedBy: userID, ConsumedAt: model.NullTime(now)})
 		if err != nil {
 			return err
 		}
 		if !ok {
 			return inviteUsed()
 		}
-		if err := h.repo.Member.CreateWithTx(ctx, tx, &model.Member{Base: model.Base{ID: model.NewID(), CreatedAt: now}, RoomID: rt.id, UserID: u, JoinedAt: now}); err != nil {
+		if err := h.repo.Member.CreateWithTx(ctx, tx, &model.Member{Base: model.Base{ID: model.NewID(), CreatedAt: now}, RoomID: rt.id, UserID: userID, JoinedAt: now}); err != nil {
 			return err
 		}
-		return h.repo.User.SetDeviceHashWithTx(ctx, tx, u, dh)
+		return h.repo.User.SetDeviceHashWithTx(ctx, tx, userID, dh)
 	})
 	if err != nil {
 		return err
@@ -276,7 +276,7 @@ func (rt *Room) join(ctx context.Context, cmd Cmd, secret, deviceID string) erro
 	if err := rt.resumeLocked(ctx, cmd); err != nil {
 		return err
 	}
-	h.roomsChanged(u)
+	h.roomsChanged(userID)
 	return nil
 }
 
@@ -290,13 +290,13 @@ func (rt *Room) sendText(ctx context.Context, cmd Cmd, clientMessageID, submissi
 	if err := validText(text); err != nil {
 		return err
 	}
-	u := cmd.Conn.UserID
+	userID := cmd.Conn.UserID
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	if _, err := rt.requireMember(ctx, u); err != nil {
+	if _, err := rt.requireMember(ctx, userID); err != nil {
 		return err
 	}
-	prev, err := h.repo.Message.FindByClientID(ctx, rt.id, u, clientMessageID)
+	prev, err := h.repo.Message.FindByClientID(ctx, rt.id, userID, clientMessageID)
 	if err != nil {
 		return err
 	}
@@ -307,16 +307,16 @@ func (rt *Room) sendText(ctx context.Context, cmd Cmd, clientMessageID, submissi
 		h.ack(cmd, rt.id, MessagePayload{Message: dto.NewChatMessage(*prev)})
 		return nil
 	}
-	me, err := h.User(ctx, u)
+	me, err := h.User(ctx, userID)
 	if err != nil {
 		return err
 	}
-	m := model.Message{Base: model.Base{ID: model.NewID(), CreatedAt: h.MessageTime()}, RoomID: rt.id, Kind: model.KindText,
-		SenderUserID: u, SenderNickname: me.Nickname, Text: text, ClientMessageID: clientMessageID, SubmissionID: submissionID}
-	if err := h.repo.Message.Insert(ctx, &m); err != nil {
+	message := model.Message{Base: model.Base{ID: model.NewID(), CreatedAt: h.MessageTime()}, RoomID: rt.id, Kind: model.KindText,
+		SenderUserID: userID, SenderNickname: me.Nickname, Text: text, ClientMessageID: clientMessageID, SubmissionID: submissionID}
+	if err := h.repo.Message.Insert(ctx, &message); err != nil {
 		return err
 	}
-	payload := MessagePayload{Message: dto.NewChatMessage(m)}
+	payload := MessagePayload{Message: dto.NewChatMessage(message)}
 	h.ack(cmd, rt.id, payload)
 	rt.broadcast(h.encode(EvtMessageCreated, rt.id, payload))
 	return nil
@@ -350,13 +350,13 @@ func (rt *Room) renameRoom(ctx context.Context, cmd Cmd, name string) error {
 // and revokes all their pages and transfers. Their sent content stays.
 func (rt *Room) kick(ctx context.Context, cmd Cmd, target string) error {
 	h := rt.hub
-	u := cmd.Conn.UserID
+	userID := cmd.Conn.UserID
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	if _, err := rt.requireOwner(ctx, u); err != nil {
+	if _, err := rt.requireOwner(ctx, userID); err != nil {
 		return err
 	}
-	if target == u {
+	if target == userID {
 		return apperr.ErrInvalid("不能踢出自己")
 	}
 	ok, err := h.repo.Member.Exists(ctx, rt.id, target)
@@ -388,13 +388,13 @@ func (rt *Room) kick(ctx context.Context, cmd Cmd, target string) error {
 // transfer hands ownership to another member with an actual connection.
 func (rt *Room) transfer(ctx context.Context, cmd Cmd, target string) error {
 	h := rt.hub
-	u := cmd.Conn.UserID
+	userID := cmd.Conn.UserID
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	if _, err := rt.requireOwner(ctx, u); err != nil {
+	if _, err := rt.requireOwner(ctx, userID); err != nil {
 		return err
 	}
-	if target == u {
+	if target == userID {
 		return apperr.ErrInvalid("不能转移给自己")
 	}
 	ok, err := h.repo.Member.Exists(ctx, rt.id, target)
@@ -431,23 +431,23 @@ func (rt *Room) dissolve(ctx context.Context, cmd Cmd) error {
 // nominate registers the caller (actually online) as a candidate.
 func (rt *Room) nominate(ctx context.Context, cmd Cmd, electionID string) error {
 	h := rt.hub
-	u := cmd.Conn.UserID
+	userID := cmd.Conn.UserID
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	if _, err := rt.requireMember(ctx, u); err != nil {
+	if _, err := rt.requireMember(ctx, userID); err != nil {
 		return err
 	}
-	e, err := h.repo.Election.Get(ctx, rt.id)
+	election, err := h.repo.Election.Get(ctx, rt.id)
 	if err != nil {
 		return err
 	}
-	if e == nil || e.ID != electionID || e.Phase != model.PhaseNomination || !rt.open(e) {
+	if election == nil || election.ID != electionID || election.Phase != model.PhaseNomination || !rt.open(election) {
 		return apperr.Err(apperr.ApiErrCodeElectionStale, "竞选阶段已变化")
 	}
-	if !rt.actualOnline(u) {
+	if !rt.actualOnline(userID) {
 		return apperr.Err(apperr.ApiErrCodeNotEligible, "只有在线成员可以报名")
 	}
-	if err := h.repo.Election.Nominate(ctx, e.ID, u, h.now()); err != nil {
+	if err := h.repo.Election.Nominate(ctx, election.ID, userID, h.now()); err != nil {
 		return err
 	}
 	h.ack(cmd, rt.id, struct{}{})
@@ -458,32 +458,32 @@ func (rt *Room) nominate(ctx context.Context, cmd Cmd, electionID string) error 
 // vote records one immutable choice per voter per round; nil abstains.
 func (rt *Room) vote(ctx context.Context, cmd Cmd, electionID string, round int, candidateID *string) error {
 	h := rt.hub
-	u := cmd.Conn.UserID
+	userID := cmd.Conn.UserID
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	if _, err := rt.requireMember(ctx, u); err != nil {
+	if _, err := rt.requireMember(ctx, userID); err != nil {
 		return err
 	}
-	e, err := h.repo.Election.Get(ctx, rt.id)
+	election, err := h.repo.Election.Get(ctx, rt.id)
 	if err != nil {
 		return err
 	}
-	if e == nil || e.ID != electionID || e.Phase != model.PhaseVoting || e.Round != round || !rt.open(e) {
+	if election == nil || election.ID != electionID || election.Phase != model.PhaseVoting || election.Round != round || !rt.open(election) {
 		return apperr.Err(apperr.ApiErrCodeElectionStale, "竞选阶段或轮次已变化")
 	}
-	if ok, err := h.repo.Election.IsVoter(ctx, e.ID, round, u); err != nil {
+	if ok, err := h.repo.Election.IsVoter(ctx, election.ID, round, userID); err != nil {
 		return err
 	} else if !ok {
 		return apperr.Err(apperr.ApiErrCodeNotEligible, "你没有本轮投票资格")
 	}
-	if voted, _, err := h.repo.Election.VoteOf(ctx, e.ID, round, u); err != nil {
+	if voted, _, err := h.repo.Election.VoteOf(ctx, election.ID, round, userID); err != nil {
 		return err
 	} else if voted {
 		return apperr.Err(apperr.ApiErrCodeAlreadyVoted, "本轮已投票")
 	}
 	choice := ""
 	if candidateID != nil {
-		if ok, err := h.repo.Election.IsActiveCandidate(ctx, e.ID, *candidateID); err != nil {
+		if ok, err := h.repo.Election.IsActiveCandidate(ctx, election.ID, *candidateID); err != nil {
 			return err
 		} else if !ok {
 			return apperr.ErrInvalid("候选人无效")
@@ -491,7 +491,7 @@ func (rt *Room) vote(ctx context.Context, cmd Cmd, electionID string, round int,
 		choice = *candidateID
 	}
 	if err := h.repo.Election.RecordVote(ctx, model.ElectionVote{
-		Base: model.Base{CreatedAt: h.now()}, ElectionID: e.ID, Round: round, VoterID: u, CandidateID: choice,
+		Base: model.Base{CreatedAt: h.now()}, ElectionID: election.ID, Round: round, VoterID: userID, CandidateID: choice,
 	}); err != nil {
 		return err
 	}
@@ -507,35 +507,35 @@ func (rt *Room) checkDeadlines(ctx context.Context) {
 	h := rt.hub
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	r, err := h.repo.Room.Get(ctx, rt.id)
-	if err != nil || r == nil || r.Status == model.RoomDestroying || rt.destroying {
+	room, err := h.repo.Room.Get(ctx, rt.id)
+	if err != nil || room == nil || room.Status == model.RoomDestroying || rt.destroying {
 		return
 	}
-	if h.Expired(r.EmptySince) {
+	if h.Expired(room.EmptySince) {
 		rt.destroyLocked(ctx, "expired")
 		return
 	}
 	now := h.now()
 	changed := false
 	var lastGrace time.Time
-	for u, until := range rt.graceUntil {
-		if now.Before(until) || rt.actualOnline(u) {
+	for userID, until := range rt.graceUntil {
+		if now.Before(until) || rt.actualOnline(userID) {
 			continue
 		}
-		delete(rt.graceUntil, u)
+		delete(rt.graceUntil, userID)
 		changed = true
 		if until.After(lastGrace) {
 			lastGrace = until
 		}
-		if err := h.repo.Election.MemberGone(ctx, rt.id, u); err != nil {
+		if err := h.repo.Election.MemberGone(ctx, rt.id, userID); err != nil {
 			h.log.Error("grace processing failed", "room_id", rt.id, "err", err)
 		}
 	}
 	if changed {
 		rt.markEmptyIfNoneOnlineLocked(ctx, lastGrace)
 	}
-	if r.Status == model.RoomActive && r.OwnerID != "" && !rt.actualOnline(r.OwnerID) && r.OwnerOfflineSince.Valid &&
-		!now.Before(r.OwnerOfflineSince.Time.Add(h.cfg.OwnerOfflineTimeout)) {
+	if room.Status == model.RoomActive && room.OwnerID != "" && !rt.actualOnline(room.OwnerID) && room.OwnerOfflineSince.Valid &&
+		!now.Before(room.OwnerOfflineSince.Time.Add(h.cfg.OwnerOfflineTimeout)) {
 		if err := h.repo.Room.Transaction(ctx, func(tx *gorm.DB) error { return rt.startElectionTx(ctx, tx, now, "") }); err != nil {
 			h.log.Error("owner timeout failed", "room_id", rt.id, "err", err)
 		}
@@ -565,13 +565,13 @@ func (rt *Room) newElectionTx(ctx context.Context, tx *gorm.DB, now time.Time, e
 	if err := rt.hub.repo.Election.DeleteByRoomWithTx(ctx, tx, rt.id); err != nil {
 		return err
 	}
-	e := model.Election{Base: model.Base{ID: model.NewID(), CreatedAt: now}, RoomID: rt.id, Phase: model.PhaseWaiting}
+	election := model.Election{Base: model.Base{ID: model.NewID(), CreatedAt: now}, RoomID: rt.id, Phase: model.PhaseWaiting}
 	if len(rt.actualOnlineUsers(exclude)) > 0 {
 		deadline := now.Add(NominationDuration)
-		e.Phase, e.Deadline = model.PhaseNomination, model.NullTime(deadline)
+		election.Phase, election.Deadline = model.PhaseNomination, model.NullTime(deadline)
 		rt.hub.schedule(rt.id, deadline)
 	}
-	return rt.hub.repo.Election.CreateWithTx(ctx, tx, &e)
+	return rt.hub.repo.Election.CreateWithTx(ctx, tx, &election)
 }
 
 // startElectionTx revokes the owner and starts succession. exclude is a user
@@ -591,16 +591,16 @@ func (rt *Room) restartElection(ctx context.Context) error {
 // onActualOnlineLocked: someone came online; a waiting election restarts
 // with a new id and a fresh one-minute nomination.
 func (rt *Room) onActualOnlineLocked(ctx context.Context) error {
-	e, err := rt.hub.repo.Election.Get(ctx, rt.id)
-	if err != nil || e == nil || e.Phase != model.PhaseWaiting {
+	election, err := rt.hub.repo.Election.Get(ctx, rt.id)
+	if err != nil || election == nil || election.Phase != model.PhaseWaiting {
 		return err
 	}
 	return rt.restartElection(ctx)
 }
 
 // open reports whether the phase deadline has not passed yet.
-func (rt *Room) open(e *model.Election) bool {
-	return e.Deadline.Valid && rt.hub.now().Before(e.Deadline.Time)
+func (rt *Room) open(election *model.Election) bool {
+	return election.Deadline.Valid && rt.hub.now().Before(election.Deadline.Time)
 }
 
 // advanceElectionLocked settles every election step that is due (rt.mu held).
@@ -622,44 +622,44 @@ func (rt *Room) advanceElectionLocked(ctx context.Context) (changed bool) {
 
 func (rt *Room) electionStepLocked(ctx context.Context) (bool, error) {
 	h := rt.hub
-	e, err := h.repo.Election.Get(ctx, rt.id)
-	if err != nil || e == nil || e.Phase == model.PhaseWaiting {
+	election, err := h.repo.Election.Get(ctx, rt.id)
+	if err != nil || election == nil || election.Phase == model.PhaseWaiting {
 		return false, err
 	}
 	if len(rt.actualOnlineUsers("")) == 0 {
 		return true, rt.restartElection(ctx)
 	}
-	due := e.Deadline.Valid && !rt.open(e)
-	cands, err := h.repo.Election.ActiveCandidates(ctx, e.ID)
+	due := election.Deadline.Valid && !rt.open(election)
+	candidateIDs, err := h.repo.Election.ActiveCandidates(ctx, election.ID)
 	if err != nil {
 		return false, err
 	}
-	if e.Phase == model.PhaseNomination {
+	if election.Phase == model.PhaseNomination {
 		if !due {
 			return false, nil
 		}
-		return true, rt.settle(ctx, e, cands, nil)
+		return true, rt.settle(ctx, election, candidateIDs, nil)
 	}
-	waiting, err := h.repo.Election.WaitingVoters(ctx, e.ID, e.Round)
+	waiting, err := h.repo.Election.WaitingVoters(ctx, election.ID, election.Round)
 	if err != nil {
 		return false, err
 	}
-	if !due && waiting > 0 && len(cands) > 1 {
+	if !due && waiting > 0 && len(candidateIDs) > 1 {
 		return false, nil
 	}
-	tally := make([]dto.TallyEntry, 0, len(cands))
-	for _, c := range cands {
-		t := dto.TallyEntry{CandidateID: c}
-		if t.Votes, err = h.repo.Election.Votes(ctx, e.ID, e.Round, c); err != nil {
+	tally := make([]dto.TallyEntry, 0, len(candidateIDs))
+	for _, candidateID := range candidateIDs {
+		entry := dto.TallyEntry{CandidateID: candidateID}
+		if entry.Votes, err = h.repo.Election.Votes(ctx, election.ID, election.Round, candidateID); err != nil {
 			return false, err
 		}
-		tally = append(tally, t)
+		tally = append(tally, entry)
 	}
-	return true, rt.settle(ctx, e, cands, tally)
+	return true, rt.settle(ctx, election, candidateIDs, tally)
 }
 
 // settle ends a nomination (tally nil) or a voting round.
-func (rt *Room) settle(ctx context.Context, e *model.Election, cands []string, tally []dto.TallyEntry) error {
+func (rt *Room) settle(ctx context.Context, election *model.Election, candidateIDs []string, tally []dto.TallyEntry) error {
 	h := rt.hub
 	online := rt.actualOnlineUsers("")
 	if len(online) == 0 {
@@ -667,55 +667,55 @@ func (rt *Room) settle(ctx context.Context, e *model.Election, cands []string, t
 		return rt.restartElection(ctx)
 	}
 	switch {
-	case len(cands) == 0:
-		return rt.elect(ctx, e, online[rt.pick(len(online))], "random", tally)
-	case len(cands) == 1:
-		return rt.elect(ctx, e, cands[0], "elected", tally)
+	case len(candidateIDs) == 0:
+		return rt.elect(ctx, election, online[rt.pick(len(online))], "random", tally)
+	case len(candidateIDs) == 1:
+		return rt.elect(ctx, election, candidateIDs[0], "elected", tally)
 	case tally == nil: // nomination with several candidates: first vote
-		return rt.startRound(ctx, e, 1, nil, online)
+		return rt.startRound(ctx, election, 1, nil, online)
 	}
 	best, top := 0, []string{}
-	for _, t := range tally {
+	for _, entry := range tally {
 		switch {
-		case t.Votes > best:
-			best, top = t.Votes, []string{t.CandidateID}
-		case t.Votes == best && best > 0:
-			top = append(top, t.CandidateID)
+		case entry.Votes > best:
+			best, top = entry.Votes, []string{entry.CandidateID}
+		case entry.Votes == best && best > 0:
+			top = append(top, entry.CandidateID)
 		}
 	}
 	switch {
 	case best == 0:
-		return rt.elect(ctx, e, cands[rt.pick(len(cands))], "random", tally)
+		return rt.elect(ctx, election, candidateIDs[rt.pick(len(candidateIDs))], "random", tally)
 	case len(top) == 1:
-		return rt.elect(ctx, e, top[0], "elected", tally)
-	case e.Round >= MaxElectionRounds:
-		return rt.elect(ctx, e, top[rt.pick(len(top))], "random", tally)
+		return rt.elect(ctx, election, top[0], "elected", tally)
+	case election.Round >= MaxElectionRounds:
+		return rt.elect(ctx, election, top[rt.pick(len(top))], "random", tally)
 	}
-	if err := rt.startRound(ctx, e, e.Round+1, top, online); err != nil {
+	if err := rt.startRound(ctx, election, election.Round+1, top, online); err != nil {
 		return err
 	}
-	rt.broadcast(h.encode(EvtElectionResult, rt.id, dto.ElectionResult{ElectionID: e.ID, Round: e.Round, Outcome: "next_round", Tally: tally}))
+	rt.broadcast(h.encode(EvtElectionResult, rt.id, dto.ElectionResult{ElectionID: election.ID, Round: election.Round, Outcome: "next_round", Tally: tally}))
 	return nil
 }
 
 // startRound freezes the voters (actually online now) for a voting round;
 // only the tied candidates advance when keep is non-nil.
-func (rt *Room) startRound(ctx context.Context, e *model.Election, round int, keep, voters []string) error {
+func (rt *Room) startRound(ctx context.Context, election *model.Election, round int, keep, voters []string) error {
 	h := rt.hub
 	now := h.now()
 	deadline := now.Add(VotingDuration)
 	err := h.repo.Election.Transaction(ctx, func(tx *gorm.DB) error {
 		if keep != nil {
-			if err := h.repo.Election.KeepCandidatesWithTx(ctx, tx, e.ID, keep); err != nil {
+			if err := h.repo.Election.KeepCandidatesWithTx(ctx, tx, election.ID, keep); err != nil {
 				return err
 			}
 		}
-		for _, v := range voters {
-			if err := h.repo.Election.CreateVoterWithTx(ctx, tx, &model.ElectionVoter{Base: model.Base{ID: model.NewID(), CreatedAt: now}, ElectionID: e.ID, Round: round, UserID: v, Waiting: true}); err != nil {
+		for _, voterID := range voters {
+			if err := h.repo.Election.CreateVoterWithTx(ctx, tx, &model.ElectionVoter{Base: model.Base{ID: model.NewID(), CreatedAt: now}, ElectionID: election.ID, Round: round, UserID: voterID, Waiting: true}); err != nil {
 				return err
 			}
 		}
-		return h.repo.Election.StartVotingWithTx(ctx, tx, &model.Election{Base: model.Base{ID: e.ID}, Round: round, Deadline: model.NullTime(deadline)})
+		return h.repo.Election.StartVotingWithTx(ctx, tx, &model.Election{Base: model.Base{ID: election.ID}, Round: round, Deadline: model.NullTime(deadline)})
 	})
 	h.schedule(rt.id, deadline)
 	return err
@@ -723,18 +723,18 @@ func (rt *Room) startRound(ctx context.Context, e *model.Election, round int, ke
 
 // elect hands ownership to winner. A winner in grace keeps its disconnect time,
 // so the owner timeout still counts.
-func (rt *Room) elect(ctx context.Context, e *model.Election, winner, outcome string, tally []dto.TallyEntry) error {
+func (rt *Room) elect(ctx context.Context, election *model.Election, winner, outcome string, tally []dto.TallyEntry) error {
 	h := rt.hub
 	var offline sql.NullTime
 	if !rt.actualOnline(winner) {
-		if m, _ := h.repo.Member.Get(ctx, rt.id, winner); m != nil && m.OfflineSince.Valid {
-			offline = m.OfflineSince
+		if member, _ := h.repo.Member.Get(ctx, rt.id, winner); member != nil && member.OfflineSince.Valid {
+			offline = member.OfflineSince
 			h.schedule(rt.id, offline.Time.Add(h.cfg.OwnerOfflineTimeout))
 		}
 	}
 	nick := ""
-	if u, err := h.User(ctx, winner); err == nil {
-		nick = u.Nickname
+	if userID, err := h.User(ctx, winner); err == nil {
+		nick = userID.Nickname
 	}
 	var msg dto.ChatMessage
 	err := h.repo.Room.Transaction(ctx, func(tx *gorm.DB) error {
@@ -754,16 +754,16 @@ func (rt *Room) elect(ctx context.Context, e *model.Election, winner, outcome st
 	if tally == nil {
 		tally = []dto.TallyEntry{}
 	}
-	rt.broadcast(h.encode(EvtElectionResult, rt.id, dto.ElectionResult{ElectionID: e.ID, Round: e.Round, Outcome: outcome, WinnerID: &winner, Tally: tally}))
+	rt.broadcast(h.encode(EvtElectionResult, rt.id, dto.ElectionResult{ElectionID: election.ID, Round: election.Round, Outcome: outcome, WinnerID: &winner, Tally: tally}))
 	rt.broadcast(h.encode(EvtMessageCreated, rt.id, MessagePayload{Message: msg}))
 	return nil
 }
 
 // systemMessageTx stores a system notice inside an existing transaction.
 func (rt *Room) systemMessageTx(ctx context.Context, tx *gorm.DB, text string) (dto.ChatMessage, error) {
-	m := model.Message{Base: model.Base{ID: model.NewID(), CreatedAt: rt.hub.MessageTime()}, RoomID: rt.id, Kind: model.KindSystem, Text: text}
-	err := rt.hub.repo.Message.InsertWithTx(ctx, tx, &m)
-	return dto.NewChatMessage(m), err
+	message := model.Message{Base: model.Base{ID: model.NewID(), CreatedAt: rt.hub.MessageTime()}, RoomID: rt.id, Kind: model.KindSystem, Text: text}
+	err := rt.hub.repo.Message.InsertWithTx(ctx, tx, &message)
+	return dto.NewChatMessage(message), err
 }
 
 // Destroy, delivery, presence, access, snapshots, upload capacity.
@@ -797,12 +797,12 @@ func (rt *Room) destroyLocked(ctx context.Context, reason string) {
 		members = nil
 	}
 	msg := h.encode(EvtRoomDestroyed, rt.id, RoomDestroyedPayload{Reason: reason})
-	for u, cs := range rt.subs {
-		for c := range cs {
+	for userID, connections := range rt.subs {
+		for c := range connections {
 			h.send(c, msg)
 			rt.unsubscribeLocked(c)
 		}
-		members = append(members, u)
+		members = append(members, userID)
 	}
 	rt.graceUntil = map[string]time.Time{}
 	rt.cancelAll()
@@ -863,8 +863,8 @@ func (rt *Room) cleanup() {
 
 // broadcast queues msg to every subscribed connection of the room (rt.mu held).
 func (rt *Room) broadcast(msg []byte) {
-	for _, cs := range rt.subs {
-		for c := range cs {
+	for _, connections := range rt.subs {
+		for c := range connections {
 			rt.hub.send(c, msg)
 		}
 	}
@@ -872,29 +872,29 @@ func (rt *Room) broadcast(msg []byte) {
 
 // subscribeLocked adds c to the room (rt.mu held, membership already checked).
 // Only a user's first page changes presence; further pages are free.
-func (rt *Room) subscribeLocked(ctx context.Context, c *Conn) error {
+func (rt *Room) subscribeLocked(ctx context.Context, conn *Conn) error {
 	h := rt.hub
-	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
+	conn.mu.Lock()
+	if conn.closed {
+		conn.mu.Unlock()
 		return apperr.Err(apperr.ApiErrCodeInvalidConnection, "连接已断开")
 	}
-	c.rooms[rt.id] = struct{}{}
-	c.mu.Unlock()
-	u := c.UserID
-	wasOnline := rt.actualOnline(u)
-	if rt.subs[u] == nil {
-		rt.subs[u] = map[*Conn]struct{}{}
+	conn.rooms[rt.id] = struct{}{}
+	conn.mu.Unlock()
+	userID := conn.UserID
+	wasOnline := rt.actualOnline(userID)
+	if rt.subs[userID] == nil {
+		rt.subs[userID] = map[*Conn]struct{}{}
 	}
-	rt.subs[u][c] = struct{}{}
+	rt.subs[userID][conn] = struct{}{}
 	if wasOnline {
 		return nil
 	}
-	delete(rt.graceUntil, u)
-	if err := h.repo.Member.SetOnline(ctx, rt.id, u); err != nil {
+	delete(rt.graceUntil, userID)
+	if err := h.repo.Member.SetOnline(ctx, rt.id, userID); err != nil {
 		return err
 	}
-	if err := h.repo.Room.MarkOnline(ctx, rt.id, u); err != nil {
+	if err := h.repo.Room.MarkOnline(ctx, rt.id, userID); err != nil {
 		return err
 	}
 	return rt.onActualOnlineLocked(ctx)
@@ -902,30 +902,30 @@ func (rt *Room) subscribeLocked(ctx context.Context, c *Conn) error {
 
 // unsubscribeLocked removes c from the room without presence side effects;
 // used when membership itself ends (leave, kick, destroy).
-func (rt *Room) unsubscribeLocked(c *Conn) {
-	c.mu.Lock()
-	delete(c.rooms, rt.id)
-	c.mu.Unlock()
-	if cs := rt.subs[c.UserID]; cs != nil {
-		delete(cs, c)
-		if len(cs) == 0 {
-			delete(rt.subs, c.UserID)
+func (rt *Room) unsubscribeLocked(conn *Conn) {
+	conn.mu.Lock()
+	delete(conn.rooms, rt.id)
+	conn.mu.Unlock()
+	if connections := rt.subs[conn.UserID]; connections != nil {
+		delete(connections, conn)
+		if len(connections) == 0 {
+			delete(rt.subs, conn.UserID)
 		}
 	}
-	rt.dropConnBatches(c)
+	rt.dropConnBatches(conn)
 }
 
 // dropConnLocked handles a page disconnecting: its upload batch ends and, if
 // it was the user's last connection, the grace period starts.
-func (rt *Room) dropConnLocked(ctx context.Context, c *Conn) {
+func (rt *Room) dropConnLocked(ctx context.Context, conn *Conn) {
 	h := rt.hub
-	rt.unsubscribeLocked(c)
-	u := c.UserID
-	if rt.actualOnline(u) || h.stopping.Load() { // on shutdown restart recovery rebuilds presence
+	rt.unsubscribeLocked(conn)
+	userID := conn.UserID
+	if rt.actualOnline(userID) || h.stopping.Load() { // on shutdown restart recovery rebuilds presence
 		return
 	}
 	now := h.now()
-	member, err := h.repo.Member.SetOffline(ctx, rt.id, u, now)
+	member, err := h.repo.Member.SetOffline(ctx, rt.id, userID, now)
 	if err != nil {
 		h.log.Error("presence update failed", "room_id", rt.id, "err", err)
 		return
@@ -933,11 +933,11 @@ func (rt *Room) dropConnLocked(ctx context.Context, c *Conn) {
 	if !member {
 		return
 	}
-	if err := h.repo.Room.SetOwnerOffline(ctx, rt.id, u, now); err != nil {
+	if err := h.repo.Room.SetOwnerOffline(ctx, rt.id, userID, now); err != nil {
 		h.log.Error("presence update failed", "room_id", rt.id, "err", err)
 	}
-	rt.graceUntil[u] = now.Add(h.cfg.MemberGracePeriod)
-	h.schedule(rt.id, rt.graceUntil[u])
+	rt.graceUntil[userID] = now.Add(h.cfg.MemberGracePeriod)
+	h.schedule(rt.id, rt.graceUntil[userID])
 	h.schedule(rt.id, now.Add(h.cfg.OwnerOfflineTimeout))
 }
 
@@ -954,23 +954,23 @@ func (rt *Room) removeMemberConnsLocked(userID string, removed []byte) {
 
 // displayOnline counts the grace period as online so a page reload does not
 // make the member flicker offline for everyone else.
-func (rt *Room) displayOnline(m model.MemberInfo) bool {
+func (rt *Room) displayOnline(member model.MemberInfo) bool {
 	h := rt.hub
-	if rt.actualOnline(m.UserID) {
+	if rt.actualOnline(member.UserID) {
 		return true
 	}
-	return m.OfflineSince.Valid && h.now().Before(m.OfflineSince.Time.Add(h.cfg.MemberGracePeriod))
+	return member.OfflineSince.Valid && h.now().Before(member.OfflineSince.Time.Add(h.cfg.MemberGracePeriod))
 }
 
 // markEmptyIfNoneOnlineLocked starts the empty timer when nobody is shown online.
 func (rt *Room) markEmptyIfNoneOnlineLocked(ctx context.Context, at time.Time) {
 	h := rt.hub
-	ms, err := h.repo.Member.List(ctx, rt.id)
+	members, err := h.repo.Member.List(ctx, rt.id)
 	if err != nil {
 		return
 	}
-	for _, m := range ms {
-		if rt.displayOnline(m) {
+	for _, member := range members {
+		if rt.displayOnline(member) {
 			return
 		}
 	}
@@ -988,11 +988,11 @@ func (rt *Room) requireMember(ctx context.Context, userID string) (*model.Room, 
 	if rt.destroying { // cleanup may be deleting rows without the room lock
 		return nil, apperr.ErrRoomDestroyed()
 	}
-	r, err := h.repo.Room.Get(ctx, rt.id)
+	room, err := h.repo.Room.Get(ctx, rt.id)
 	if err != nil {
 		return nil, err
 	}
-	if r == nil {
+	if room == nil {
 		return nil, apperr.ErrRoomNotFound()
 	}
 	ok, err := h.repo.Member.Exists(ctx, rt.id, userID)
@@ -1002,18 +1002,18 @@ func (rt *Room) requireMember(ctx context.Context, userID string) (*model.Room, 
 	if !ok {
 		return nil, apperr.ErrNotMember()
 	}
-	if err := rt.checkAlive(ctx, r); err != nil {
+	if err := rt.checkAlive(ctx, room); err != nil {
 		return nil, err
 	}
-	return r, nil
+	return room, nil
 }
 
 // checkAlive rejects destroying rooms and destroys expired ones on access.
-func (rt *Room) checkAlive(ctx context.Context, r *model.Room) error {
-	if r.Status == model.RoomDestroying || rt.destroying {
+func (rt *Room) checkAlive(ctx context.Context, room *model.Room) error {
+	if room.Status == model.RoomDestroying || rt.destroying {
 		return apperr.ErrRoomDestroyed()
 	}
-	if rt.hub.Expired(r.EmptySince) {
+	if rt.hub.Expired(room.EmptySince) {
 		rt.destroyLocked(ctx, "expired")
 		return apperr.ErrRoomDestroyed()
 	}
@@ -1023,62 +1023,62 @@ func (rt *Room) checkAlive(ctx context.Context, r *model.Room) error {
 // requireOwner checks, at execution time, that the caller is the current
 // owner with an actual connection and that no election is running.
 func (rt *Room) requireOwner(ctx context.Context, userID string) (*model.Room, error) {
-	r, err := rt.requireMember(ctx, userID)
+	room, err := rt.requireMember(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	if r.Status == model.RoomElecting {
+	if room.Status == model.RoomElecting {
 		return nil, apperr.ErrElecting()
 	}
-	if r.OwnerID != userID || !rt.actualOnline(userID) {
+	if room.OwnerID != userID || !rt.actualOnline(userID) {
 		return nil, apperr.ErrForbidden()
 	}
-	return r, nil
+	return room, nil
 }
 
 // buildSnapshot returns the shared part of the room snapshot (rt.mu held).
 func (rt *Room) buildSnapshot(ctx context.Context) (*dto.RoomSnapshot, error) {
 	h := rt.hub
-	r, err := h.repo.Room.Get(ctx, rt.id)
-	if err != nil || r == nil || r.Status == model.RoomDestroying {
+	room, err := h.repo.Room.Get(ctx, rt.id)
+	if err != nil || room == nil || room.Status == model.RoomDestroying {
 		return nil, err
 	}
-	ms, err := h.repo.Member.List(ctx, rt.id)
+	members, err := h.repo.Member.List(ctx, rt.id)
 	if err != nil {
 		return nil, err
 	}
 	snap := &dto.RoomSnapshot{
-		RoomID: rt.id, Name: r.Name, Status: r.Status, OwnerID: dto.Ptr(r.OwnerID),
-		OwnerOnline:    r.OwnerID != "" && rt.actualOnline(r.OwnerID),
-		LastMessageSeq: r.LastMessageSeq, UsedBytes: r.UsedBytes,
+		RoomID: rt.id, Name: room.Name, Status: room.Status, OwnerID: dto.Ptr(room.OwnerID),
+		OwnerOnline:    room.OwnerID != "" && rt.actualOnline(room.OwnerID),
+		LastMessageSeq: room.LastMessageSeq, UsedBytes: room.UsedBytes,
 		MaxFileBytes: h.cfg.MaxFileBytes, MaxRoomBytes: h.cfg.MaxRoomBytes,
-		Members:          make([]dto.Member, 0, len(ms)),
+		Members:          make([]dto.Member, 0, len(members)),
 		UploadingUserIDs: slices.Sorted(maps.Keys(rt.active)),
 	}
 	if snap.UploadingUserIDs == nil {
 		snap.UploadingUserIDs = []string{}
 	}
-	for _, m := range ms {
+	for _, member := range members {
 		snap.Members = append(snap.Members, dto.Member{
-			UserID: m.UserID, Nickname: m.Nickname,
-			Online: rt.displayOnline(m), OfflineSince: dto.TimePtr(m.OfflineSince),
+			UserID: member.UserID, Nickname: member.Nickname,
+			Online: rt.displayOnline(member), OfflineSince: dto.TimePtr(member.OfflineSince),
 		})
 	}
-	e, err := h.repo.Election.Get(ctx, rt.id)
-	if err != nil || e == nil {
+	election, err := h.repo.Election.Get(ctx, rt.id)
+	if err != nil || election == nil {
 		return snap, err
 	}
-	st := &dto.ElectionState{ID: e.ID, Phase: e.Phase, Round: e.Round, Deadline: dto.TimePtr(e.Deadline)}
-	if st.CandidateIDs, err = h.repo.Election.ActiveCandidates(ctx, e.ID); err != nil {
+	electionState := &dto.ElectionState{ID: election.ID, Phase: election.Phase, Round: election.Round, Deadline: dto.TimePtr(election.Deadline)}
+	if electionState.CandidateIDs, err = h.repo.Election.ActiveCandidates(ctx, election.ID); err != nil {
 		return nil, err
 	}
-	if st.EligibleVoterIDs, err = h.repo.Election.Voters(ctx, e.ID, e.Round); err != nil {
+	if electionState.EligibleVoterIDs, err = h.repo.Election.Voters(ctx, election.ID, election.Round); err != nil {
 		return nil, err
 	}
-	if st.CompletedVoterIDs, err = h.repo.Election.CompletedVoters(ctx, e.ID, e.Round); err != nil {
+	if electionState.CompletedVoterIDs, err = h.repo.Election.CompletedVoters(ctx, election.ID, election.Round); err != nil {
 		return nil, err
 	}
-	snap.Election = st
+	snap.Election = electionState
 	return snap, nil
 }
 
@@ -1094,9 +1094,9 @@ func (rt *Room) broadcastSnapshot(ctx context.Context) {
 		return
 	}
 	rt.notifyOnlineChange(base)
-	for u, cs := range rt.subs {
-		msg := h.encode(EvtRoomSnapshot, rt.id, rt.personalize(ctx, base, u))
-		for c := range cs {
+	for userID, connections := range rt.subs {
+		msg := h.encode(EvtRoomSnapshot, rt.id, rt.personalize(ctx, base, userID))
+		for c := range connections {
 			h.send(c, msg)
 		}
 	}
@@ -1106,9 +1106,9 @@ func (rt *Room) broadcastSnapshot(ctx context.Context) {
 // changed: room lists show the online count, even on unsubscribed pages.
 func (rt *Room) notifyOnlineChange(snap *dto.RoomSnapshot) {
 	online := []string{}
-	for _, m := range snap.Members {
-		if m.Online {
-			online = append(online, m.UserID)
+	for _, member := range snap.Members {
+		if member.Online {
+			online = append(online, member.UserID)
 		}
 	}
 	slices.Sort(online)
@@ -1117,24 +1117,24 @@ func (rt *Room) notifyOnlineChange(snap *dto.RoomSnapshot) {
 	}
 	rt.online = online
 	members := make([]string, 0, len(snap.Members))
-	for _, m := range snap.Members {
-		members = append(members, m.UserID)
+	for _, member := range snap.Members {
+		members = append(members, member.UserID)
 	}
 	rt.hub.roomsChanged(members...)
 }
 
 // reserveLocked reserves the size before streaming so concurrent uploads cannot
 // overshoot the room quota (rt.mu held).
-func (rt *Room) reserveLocked(r *model.Room, a *attempt) *apperr.APIError {
+func (rt *Room) reserveLocked(room *model.Room, attempt *attempt) *apperr.APIError {
 	h := rt.hub
-	if a.size > h.cfg.MaxFileBytes {
+	if attempt.size > h.cfg.MaxFileBytes {
 		return apperr.ErrFileTooLarge()
 	}
-	if r.UsedBytes+rt.reserved+a.size > h.cfg.MaxRoomBytes {
+	if room.UsedBytes+rt.reserved+attempt.size > h.cfg.MaxRoomBytes {
 		return apperr.Err(apperr.ApiErrCodeRoomQuotaExceeded, "会话容量已满")
 	}
-	rt.reserved += a.size
-	a.reserved = true
+	rt.reserved += attempt.size
+	attempt.reserved = true
 	return nil
 }
 
@@ -1142,11 +1142,11 @@ func (rt *Room) findBatch(ctx context.Context, userID, batchID string) (*batch, 
 	if _, err := rt.requireMember(ctx, userID); err != nil {
 		return nil, err
 	}
-	b := rt.batches[batchID]
-	if b == nil || b.userID != userID {
+	uploadBatch := rt.batches[batchID]
+	if uploadBatch == nil || uploadBatch.userID != userID {
 		return nil, apperr.Err(apperr.ApiErrCodeUploadBatchNotFound, "上传批次不存在，请用原消息标识重新创建")
 	}
-	return b, nil
+	return uploadBatch, nil
 }
 
 // personalize fills the recipient-only election fields on a copy.
@@ -1155,11 +1155,11 @@ func (rt *Room) personalize(ctx context.Context, base *dto.RoomSnapshot, userID 
 	if base.Election == nil {
 		return snap
 	}
-	e := *base.Election
+	election := *base.Election
 	var choice string
-	e.MyVoted, choice, _ = rt.hub.repo.Election.VoteOf(ctx, e.ID, e.Round, userID)
-	e.MyChoice = dto.Ptr(choice)
-	snap.Election = &e
+	election.MyVoted, choice, _ = rt.hub.repo.Election.VoteOf(ctx, election.ID, election.Round, userID)
+	election.MyChoice = dto.Ptr(choice)
+	snap.Election = &election
 	return snap
 }
 
@@ -1171,28 +1171,28 @@ type roomMgr struct {
 	rooms map[string]*Room
 }
 
-func newRoomMgr(h *Hub, pick func(int) int) *roomMgr {
+func newRoomMgr(hub *Hub, pick func(int) int) *roomMgr {
 	if pick == nil {
 		pick = cryptoPick
 	}
-	return &roomMgr{hub: h, pick: pick, rooms: map[string]*Room{}}
+	return &roomMgr{hub: hub, pick: pick, rooms: map[string]*Room{}}
 }
 
-func (m *roomMgr) get(id string) *Room {
+func (m *roomMgr) get(roomID string) *Room {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	rt := m.rooms[id]
+	rt := m.rooms[roomID]
 	if rt == nil {
-		rt = newRoom(m.hub, id, m.pick)
-		m.rooms[id] = rt
+		rt = newRoom(m.hub, roomID, m.pick)
+		m.rooms[roomID] = rt
 	}
 	return rt
 }
 
 // forget is called once the room's rows are gone.
-func (m *roomMgr) forget(id string) {
+func (m *roomMgr) forget(roomID string) {
 	m.mu.Lock()
-	delete(m.rooms, id)
+	delete(m.rooms, roomID)
 	m.mu.Unlock()
 }
 
@@ -1207,8 +1207,8 @@ func (m *roomMgr) all() []*Room {
 	return out
 }
 
-func cryptoPick(n int) int {
-	v, err := rand.Int(rand.Reader, big.NewInt(int64(n)))
+func cryptoPick(candidateCount int) int {
+	v, err := rand.Int(rand.Reader, big.NewInt(int64(candidateCount)))
 	if err != nil {
 		panic(err)
 	}

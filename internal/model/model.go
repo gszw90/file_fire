@@ -42,10 +42,10 @@ func HashSecret(secret string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// NullTime wraps t as a set sql.NullTime.
-func NullTime(t time.Time) sql.NullTime {
+// NullTime 将时间标记为有效值。
+func NullTime(timestamp time.Time) sql.NullTime {
 	return sql.NullTime{
-		Time:  t,
+		Time:  timestamp,
 		Valid: true,
 	}
 }

@@ -28,61 +28,61 @@ func NewMessageService(hub *websocket.Hub, messages *repo.MessageRepo) *MessageS
 
 // History returns one page in ascending seq order. has_older/has_newer refer
 // to the whole room, not to whether the page is full.
-func (s *MessageService) History(ctx context.Context, userID, roomID string, q dto.HistoryQuery) (dto.HistoryPage, error) {
-	if q.Limit < 1 || q.Limit > 200 {
+func (s *MessageService) History(ctx context.Context, userID, roomID string, query dto.HistoryQuery) (dto.HistoryPage, error) {
+	if query.Limit < 1 || query.Limit > 200 {
 		return dto.HistoryPage{}, apperr.ErrInvalid("limit 需为 1-200")
 	}
 	if err := s.hub.WithMember(ctx, roomID, userID, nil); err != nil {
 		return dto.HistoryPage{}, err
 	}
-	msgs := s.messages
+	messages := s.messages
 	var page []model.Message
 	var err error
-	// lo/hi bound the requested window when the page is empty.
-	var lo, hi int64
+	// 空页时仍保留请求窗口的序号边界。
+	var firstSeq, lastSeq int64
 	switch {
-	case q.Before != nil:
-		page, err = msgs.Before(ctx, roomID, *q.Before, q.Limit)
+	case query.Before != nil:
+		page, err = messages.Before(ctx, roomID, *query.Before, query.Limit)
 		slices.Reverse(page)
-		lo, hi = *q.Before, *q.Before-1
-	case q.After != nil:
-		page, err = msgs.After(ctx, roomID, *q.After, q.Limit)
-		lo, hi = *q.After+1, *q.After
+		firstSeq, lastSeq = *query.Before, *query.Before-1
+	case query.After != nil:
+		page, err = messages.After(ctx, roomID, *query.After, query.Limit)
+		firstSeq, lastSeq = *query.After+1, *query.After
 	default:
-		n := *q.Around
-		target, err := msgs.At(ctx, roomID, n)
+		aroundSeq := *query.Around
+		target, err := messages.At(ctx, roomID, aroundSeq)
 		if err != nil {
 			return dto.HistoryPage{}, err
 		}
 		if target == nil {
 			return dto.HistoryPage{}, apperr.Err(apperr.ApiErrCodeNotFound, "消息不存在")
 		}
-		before, err := msgs.Before(ctx, roomID, n, q.Limit-1)
+		before, err := messages.Before(ctx, roomID, aroundSeq, query.Limit-1)
 		if err != nil {
 			return dto.HistoryPage{}, err
 		}
-		after, err := msgs.After(ctx, roomID, n, q.Limit-1)
+		after, err := messages.After(ctx, roomID, aroundSeq, query.Limit-1)
 		if err != nil {
 			return dto.HistoryPage{}, err
 		}
-		nb := min(len(before), (q.Limit-1)/2)
-		na := min(len(after), q.Limit-1-nb)
-		nb = min(len(before), q.Limit-1-na)
-		before = before[:nb]
+		beforeCount := min(len(before), (query.Limit-1)/2)
+		afterCount := min(len(after), query.Limit-1-beforeCount)
+		beforeCount = min(len(before), query.Limit-1-afterCount)
+		before = before[:beforeCount]
 		slices.Reverse(before)
-		page = slices.Concat(before, []model.Message{*target}, after[:na])
+		page = slices.Concat(before, []model.Message{*target}, after[:afterCount])
 	}
 	if err != nil {
 		return dto.HistoryPage{}, err
 	}
 	out := dto.HistoryPage{Messages: dto.NewChatMessages(page)}
 	if len(page) > 0 {
-		lo, hi = page[0].Seq, page[len(page)-1].Seq
+		firstSeq, lastSeq = page[0].Seq, page[len(page)-1].Seq
 	}
-	if out.HasOlder, err = msgs.ExistsBefore(ctx, roomID, lo); err != nil {
+	if out.HasOlder, err = messages.ExistsBefore(ctx, roomID, firstSeq); err != nil {
 		return dto.HistoryPage{}, err
 	}
-	if out.HasNewer, err = msgs.ExistsAfter(ctx, roomID, hi); err != nil {
+	if out.HasNewer, err = messages.ExistsAfter(ctx, roomID, lastSeq); err != nil {
 		return dto.HistoryPage{}, err
 	}
 	return out, nil
@@ -91,8 +91,8 @@ func (s *MessageService) History(ctx context.Context, userID, roomID string, q d
 // Search finds a literal substring (ASCII case-insensitive) in text messages
 // and attachment names of this room only, newest first.
 func (s *MessageService) Search(ctx context.Context, userID string, req dto.SearchRequest) (dto.SearchPage, error) {
-	q := strings.TrimSpace(req.Q)
-	if n := utf8.RuneCountInString(q); n < 1 || n > 200 {
+	searchText := strings.TrimSpace(req.Q)
+	if runeCount := utf8.RuneCountInString(searchText); runeCount < 1 || runeCount > 200 {
 		return dto.SearchPage{}, apperr.ErrInvalid("关键词需为 1-200 字符")
 	}
 	if req.Limit < 1 || req.Limit > 100 {
@@ -105,25 +105,25 @@ func (s *MessageService) Search(ctx context.Context, userID string, req dto.Sear
 	if req.Cursor != nil {
 		upper = *req.Cursor
 	}
-	msgs, err := s.messages.Search(ctx, req.RoomID, q, upper, req.Limit+1)
+	messages, err := s.messages.Search(ctx, req.RoomID, searchText, upper, req.Limit+1)
 	if err != nil {
 		return dto.SearchPage{}, err
 	}
 	page := dto.SearchPage{Hits: []dto.SearchHit{}}
-	if len(msgs) > req.Limit {
-		msgs = msgs[:req.Limit]
-		page.NextCursor = new(strconv.FormatInt(msgs[req.Limit-1].Seq, 10))
+	if len(messages) > req.Limit {
+		messages = messages[:req.Limit]
+		page.NextCursor = new(strconv.FormatInt(messages[req.Limit-1].Seq, 10))
 	}
-	for _, m := range msgs {
-		w := dto.NewChatMessage(m)
-		h := dto.SearchHit{Seq: m.Seq, MessageID: m.ID, Kind: m.Kind, Sender: w.Sender, CreatedAt: m.CreatedAt}
-		if m.Attachment != nil {
-			h.FileName = new(m.Attachment.OriginalName)
-			h.Snippet = snippet(m.Attachment.OriginalName, q)
+	for _, message := range messages {
+		chatMessage := dto.NewChatMessage(message)
+		hit := dto.SearchHit{Seq: message.Seq, MessageID: message.ID, Kind: message.Kind, Sender: chatMessage.Sender, CreatedAt: message.CreatedAt}
+		if message.Attachment != nil {
+			hit.FileName = new(message.Attachment.OriginalName)
+			hit.Snippet = snippet(message.Attachment.OriginalName, searchText)
 		} else {
-			h.Snippet = snippet(m.Text, q)
+			hit.Snippet = snippet(message.Text, searchText)
 		}
-		page.Hits = append(page.Hits, h)
+		page.Hits = append(page.Hits, hit)
 	}
 	return page, nil
 }
@@ -131,24 +131,24 @@ func (s *MessageService) Search(ctx context.Context, userID string, req dto.Sear
 const snippetRunes = 200
 
 // snippet returns at most 200 code points of plain text around the match.
-func snippet(text, q string) string {
+func snippet(text, searchText string) string {
 	if utf8.RuneCountInString(text) <= snippetRunes {
 		return text
 	}
-	at := strings.Index(asciiLower(text), asciiLower(q))
+	at := strings.Index(asciiLower(text), asciiLower(searchText))
 	if at < 0 {
 		at = 0
 	}
 	runes := []rune(text)
 	matchRune := utf8.RuneCountInString(text[:at])
-	start := max(0, matchRune-(snippetRunes-utf8.RuneCountInString(q))/2)
+	start := max(0, matchRune-(snippetRunes-utf8.RuneCountInString(searchText))/2)
 	start = min(start, len(runes)-snippetRunes)
 	return string(runes[start : start+snippetRunes])
 }
 
 // asciiLower lowercases only ASCII letters, keeping byte offsets intact.
-func asciiLower(s string) string {
-	b := []byte(s)
+func asciiLower(text string) string {
+	b := []byte(text)
 	for i, c := range b {
 		if 'A' <= c && c <= 'Z' {
 			b[i] = c + 'a' - 'A'

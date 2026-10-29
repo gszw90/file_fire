@@ -38,12 +38,12 @@ func NewUploadService(hub *websocket.Hub, repos *repo.Repos, files *storage.File
 	return &UploadService{hub: hub, repos: repos, files: files, afterPublishRename: opt.AfterPublishRename}
 }
 
-func validFileName(n string) bool {
-	if !utf8.ValidString(n) || strings.TrimSpace(n) == "" {
+func validFileName(name string) bool {
+	if !utf8.ValidString(name) || strings.TrimSpace(name) == "" {
 		return false
 	}
-	c := utf8.RuneCountInString(n)
-	return c >= 1 && c <= 255 && !strings.ContainsFunc(n, unicode.IsControl)
+	runeCount := utf8.RuneCountInString(name)
+	return runeCount >= 1 && runeCount <= 255 && !strings.ContainsFunc(name, unicode.IsControl)
 }
 
 // CreateBatch takes the user+room upload lock for the caller's connection.
@@ -54,28 +54,28 @@ func (s *UploadService) CreateBatch(ctx context.Context, userID, roomID string, 
 		return dto.UploadBatch{}, false, apperr.ErrInvalid("批次需包含 1-100 个附件")
 	}
 	seen := map[string]bool{}
-	for _, it := range req.Items {
-		if !websocket.ValidClientID(it.ClientMessageID) || seen[it.ClientMessageID] || !validFileName(it.Name) || it.SizeBytes < 0 {
+	for _, item := range req.Items {
+		if !websocket.ValidClientID(item.ClientMessageID) || seen[item.ClientMessageID] || !validFileName(item.Name) || item.SizeBytes < 0 {
 			return dto.UploadBatch{}, false, apperr.ErrInvalid("附件项无效")
 		}
-		seen[it.ClientMessageID] = true
+		seen[item.ClientMessageID] = true
 	}
 	return s.hub.CreateBatch(ctx, userID, roomID, req, func() ([]dto.UploadItem, error) {
 		items := make([]dto.UploadItem, 0, len(req.Items))
-		for _, r := range req.Items {
-			it := dto.UploadItem{UploadID: model.NewID(), ClientMessageID: r.ClientMessageID, Name: r.Name, SizeBytes: r.SizeBytes, Status: dto.ItemPending}
-			prev, err := s.repos.Message.FindByClientID(ctx, roomID, userID, r.ClientMessageID)
+		for _, itemRequest := range req.Items {
+			item := dto.UploadItem{UploadID: model.NewID(), ClientMessageID: itemRequest.ClientMessageID, Name: itemRequest.Name, SizeBytes: itemRequest.SizeBytes, Status: dto.ItemPending}
+			prev, err := s.repos.Message.FindByClientID(ctx, roomID, userID, itemRequest.ClientMessageID)
 			switch {
 			case err != nil:
 				return nil, err
-			case prev != nil && prev.Attachment != nil && prev.Attachment.OriginalName == r.Name && prev.Attachment.SizeBytes == r.SizeBytes:
-				it.Status, it.Message = dto.ItemSucceeded, new(dto.NewChatMessage(*prev))
+			case prev != nil && prev.Attachment != nil && prev.Attachment.OriginalName == itemRequest.Name && prev.Attachment.SizeBytes == itemRequest.SizeBytes:
+				item.Status, item.Message = dto.ItemSucceeded, new(dto.NewChatMessage(*prev))
 			case prev != nil:
-				it.Status, it.Error = dto.ItemFailed, apperr.ErrIdempotencyConflict()
-			case r.SizeBytes > s.hub.Config().MaxFileBytes:
-				it.Status, it.Error = dto.ItemFailed, apperr.ErrFileTooLarge()
+				item.Status, item.Error = dto.ItemFailed, apperr.ErrIdempotencyConflict()
+			case itemRequest.SizeBytes > s.hub.Config().MaxFileBytes:
+				item.Status, item.Error = dto.ItemFailed, apperr.ErrFileTooLarge()
 			}
-			items = append(items, it)
+			items = append(items, item)
 		}
 		return items, nil
 	})
@@ -122,19 +122,19 @@ func (s *UploadService) ReceiveItem(ctx context.Context, up *websocket.ItemUploa
 		now := s.hub.MessageTime()
 		att := &model.Attachment{Base: model.Base{ID: attID, CreatedAt: now}, RoomID: roomID, UploaderUserID: userID,
 			OriginalName: up.Name, SizeBytes: up.Size, MediaType: media, Previewable: previewable}
-		m := model.Message{Base: model.Base{ID: model.NewID(), CreatedAt: now}, RoomID: roomID, Kind: kind,
+		message := model.Message{Base: model.Base{ID: model.NewID(), CreatedAt: now}, RoomID: roomID, Kind: kind,
 			SenderUserID: userID, SenderNickname: me.Nickname, AttachmentID: attID,
 			ClientMessageID: up.ClientMessageID, SubmissionID: up.SubmissionID, Attachment: att}
 		var existing *model.Message
 		err = s.repos.Message.Transaction(ctx, func(tx *gorm.DB) error {
 			var err error
-			if existing, err = s.repos.Message.FindByClientIDWithTx(ctx, tx, &m); err != nil || existing != nil {
+			if existing, err = s.repos.Message.FindByClientIDWithTx(ctx, tx, &message); err != nil || existing != nil {
 				return err
 			}
 			if err := s.repos.Attachment.CreateWithTx(ctx, tx, att); err != nil {
 				return err
 			}
-			if err := s.repos.Message.InsertWithTx(ctx, tx, &m); err != nil {
+			if err := s.repos.Message.InsertWithTx(ctx, tx, &message); err != nil {
 				return err
 			}
 			return s.repos.Room.AddUsedBytesWithTx(ctx, tx, roomID, up.Size)
@@ -145,43 +145,43 @@ func (s *UploadService) ReceiveItem(ctx context.Context, up *websocket.ItemUploa
 		if existing != nil {
 			return dto.NewChatMessage(*existing), true, nil
 		}
-		return dto.NewChatMessage(m), false, nil
+		return dto.NewChatMessage(message), false, nil
 	})
 }
 
 // receiveFile writes exactly size bytes to a temp file, syncs it, detects a
 // safe image and renames it to its final random path.
 func (s *UploadService) receiveFile(roomID, attID string, body io.Reader, size int64) (media string, previewable bool, apiErr *apperr.APIError) {
-	f, tmp, err := s.files.CreateTemp(roomID)
+	file, tmp, err := s.files.CreateTemp(roomID)
 	if err != nil {
 		return "", false, apperr.File(err)
 	}
-	w := &errWriter{w: f}
-	n, err := io.Copy(w, io.LimitReader(body, size+1))
+	writer := &errWriter{w: file}
+	n, err := io.Copy(writer, io.LimitReader(body, size+1))
 	if err == nil && n != size {
 		err = apperr.ErrInvalid("文件大小与声明不符")
 	}
 	if err == nil {
-		err = storage.SyncAndClose(f)
+		err = storage.SyncAndClose(file)
 		if err != nil {
-			w.err = err
+			writer.err = err
 		}
 	} else {
-		f.Close()
+		file.Close()
 	}
 	if err == nil {
 		media, previewable, err = s.detectImage(tmp, size)
 	}
 	if err == nil {
 		err = s.files.Publish(tmp, roomID, attID)
-		w.err = err
+		writer.err = err
 	}
 	if err != nil {
 		s.files.Remove(tmp)
-		if e, ok := errors.AsType[*apperr.APIError](err); ok {
-			return "", false, e
+		if apiErr, ok := errors.AsType[*apperr.APIError](err); ok {
+			return "", false, apiErr
 		}
-		if w.err != nil {
+		if writer.err != nil {
 			return "", false, apperr.File(err)
 		}
 		return "", false, apperr.Err(apperr.ApiErrCodeInternal, "上传中断，请重试")

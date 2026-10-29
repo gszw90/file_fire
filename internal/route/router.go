@@ -76,4 +76,4 @@ func NewRouter(hub *websocket.Hub, svc *service.Services, web fs.FS) http.Handle
 	return r
 }
 
-func isAPI(p string) bool { return p == "/api" || strings.HasPrefix(p, "/api/") }
+func isAPI(path string) bool { return path == "/api" || strings.HasPrefix(path, "/api/") }
