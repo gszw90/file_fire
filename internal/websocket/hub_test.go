@@ -2,11 +2,18 @@ package websocket_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
+	ws "github.com/coder/websocket"
+	"github.com/gin-gonic/gin"
+	"net"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,13 +32,16 @@ func TestMessage(t *testing.T) {
 	if err := pb.Join(room, inv, "ua-b"); err != nil {
 		t.Fatal(err)
 	}
+	pb.Wait("message.created", room) // b's own join notice
+	afterJoin := pb.Mark()
 
 	if _, err := pa.Send(room, "blank", " \n\t "); err == nil || err.Code != apperr.ApiErrCodeInvalidRequest {
 		t.Fatalf("blank text: %v", err)
 	}
+	// Seq 1 is b's join notice.
 	exact := "第一行\n" + strings.Repeat("字", 10_000-8) + "\n  x"
 	m, err := pa.Send(room, "exact", exact)
-	if err != nil || m.Text != exact || m.Seq != 1 {
+	if err != nil || m.Text != exact || m.Seq != 2 {
 		t.Fatalf("10000 code points: %v %d", err, m.Seq)
 	}
 	if _, err := pa.Send(room, "over", exact+"a"); err == nil || err.Code != apperr.ApiErrCodeTextTooLong {
@@ -39,7 +49,7 @@ func TestMessage(t *testing.T) {
 	}
 	// Same key resend returns the original; different text conflicts.
 	again, err := pa.Send(room, "exact", exact)
-	if err != nil || again.ID != m.ID || again.Seq != 1 {
+	if err != nil || again.ID != m.ID || again.Seq != 2 {
 		t.Fatalf("resend: %v %+v", err, again)
 	}
 	if _, err := pa.Send(room, "exact", "other"); err == nil || err.Code != apperr.ApiErrCodeIdempotencyConflict {
@@ -47,11 +57,11 @@ func TestMessage(t *testing.T) {
 	}
 	// Rejected sends consumed no seq.
 	m2, _ := pa.Send(room, "next", "hi")
-	if m2.Seq != 2 || e.Count(`SELECT COUNT(*) FROM messages WHERE room_id = ?`, room) != 2 {
+	if m2.Seq != 3 || e.Count(`SELECT COUNT(*) FROM messages WHERE room_id = ?`, room) != 3 {
 		t.Fatalf("seq after rejects: %d", m2.Seq)
 	}
 	// The other member receives the server event with the same id.
-	got := pb.Wait("message.created", room)
+	got := pb.WaitAfter(afterJoin, "message.created", room)
 	var ev struct {
 		Message dto.ChatMessage `json:"message"`
 	}
@@ -552,5 +562,217 @@ func TestRecoverTransaction(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSlowConnectionStaysConnected(t *testing.T) {
+	env := testsrv.Start(t, nil)
+	user := env.NewClient()
+	conn, err := env.Hub.Connect(t.Context(), user.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { env.Hub.Disconnect(conn) })
+	const count = 160
+	const extra = 40
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		for index := range count {
+			data := []byte(fmt.Sprintf(`{"v":1,"type":"unknown","request_id":"request-%d","payload":{}}`, index))
+			env.Hub.Dispatch(t.Context(), conn, data)
+		}
+	}()
+	select {
+	case <-sent:
+	case <-time.After(2 * time.Second):
+		t.Fatal("slow connection blocked message dispatch")
+	}
+	select {
+	case <-conn.Done():
+		t.Fatal("output backlog disconnected the client")
+	case <-time.After(250 * time.Millisecond):
+	}
+	for index := range count + extra + 1 {
+		if index == 64 {
+			for offset := range extra {
+				data := []byte(fmt.Sprintf(`{"v":1,"type":"unknown","request_id":"request-%d","payload":{}}`, count+offset))
+				env.Hub.Dispatch(t.Context(), conn, data)
+			}
+		}
+		select {
+		case data := <-conn.Out():
+			var event dto.Envelope
+			if err := json.Unmarshal(data, &event); err != nil {
+				t.Fatal(err)
+			}
+			if index == 0 {
+				if event.Type != "connection.ready" {
+					t.Fatalf("first event: %s", event.Type)
+				}
+			} else if event.Type != "command.error" || event.RequestID != fmt.Sprintf("request-%d", index-1) {
+				t.Fatalf("event %d out of order: %+v", index, event)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("event %d was lost after the backlog drained", index)
+		}
+	}
+	for index := range count {
+		data := []byte(fmt.Sprintf(`{"v":1,"type":"unknown","request_id":"closing-%d","payload":{}}`, index))
+		env.Hub.Dispatch(t.Context(), conn, data)
+	}
+	env.Hub.Disconnect(conn)
+	select {
+	case <-conn.Done():
+	default:
+		t.Fatal("explicit disconnect did not close the connection")
+	}
+}
+
+type socketWriteGate struct {
+	active      atomic.Bool
+	blocked     chan struct{}
+	release     chan struct{}
+	closed      chan struct{}
+	blockedOnce sync.Once
+	closeOnce   sync.Once
+}
+
+type gatedSocketListener struct {
+	net.Listener
+	gate *socketWriteGate
+}
+
+func (listener *gatedSocketListener) Accept() (net.Conn, error) {
+	conn, err := listener.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &gatedSocketConn{Conn: conn, gate: listener.gate}, nil
+}
+
+type gatedSocketConn struct {
+	net.Conn
+	gate *socketWriteGate
+}
+
+func (conn *gatedSocketConn) Write(data []byte) (int, error) {
+	if conn.gate.active.Load() {
+		conn.gate.blockedOnce.Do(func() { close(conn.gate.blocked) })
+		select {
+		case <-conn.gate.release:
+		case <-conn.gate.closed:
+			return 0, net.ErrClosed
+		}
+	}
+	return conn.Conn.Write(data)
+}
+
+func (conn *gatedSocketConn) Close() error {
+	conn.gate.closeOnce.Do(func() { close(conn.gate.closed) })
+	return conn.Conn.Close()
+}
+
+func TestSlowSocketWriteStaysConnected(t *testing.T) {
+	env := testsrv.Start(t, nil)
+	user := env.NewClient()
+	gate := &socketWriteGate{blocked: make(chan struct{}), release: make(chan struct{}), closed: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(gate.release) })
+	defer release()
+	router := gin.New()
+	router.GET("/ws", func(ctx *gin.Context) {
+		ctx.Set("file_fire.user", dto.User{UserID: user.UserID})
+		env.Hub.Handler(ctx)
+	})
+	server := httptest.NewUnstartedServer(router)
+	server.Listener = &gatedSocketListener{Listener: server.Listener, gate: gate}
+	server.Start()
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	conn, _, err := ws.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/ws", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	if _, _, err := conn.Read(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gate.active.Store(true)
+	if err := conn.Write(ctx, ws.MessageText, []byte(`{"v":1,"type":"unknown","request_id":"slow-write","payload":{}}`)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-gate.blocked:
+	case <-ctx.Done():
+		t.Fatal("server write did not block")
+	}
+	select {
+	case <-gate.closed:
+		t.Fatal("blocked write closed the connection")
+	case <-time.After(11 * time.Second):
+	}
+	release()
+	_, data, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("write did not resume: %v", err)
+	}
+	var event dto.Envelope
+	if err := json.Unmarshal(data, &event); err != nil {
+		t.Fatal(err)
+	}
+	if event.Type != "command.error" || event.RequestID != "slow-write" {
+		t.Fatalf("unexpected resumed reply: %+v", event)
+	}
+}
+
+func TestSlowConnectionDoesNotBlockOtherUser(t *testing.T) {
+	env := testsrv.Start(t, nil)
+	slowUser, fastUser := env.NewClient(), env.NewClient()
+	slowConn, err := env.Hub.Connect(t.Context(), slowUser.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { env.Hub.Disconnect(slowConn) })
+	fastConn, err := env.Hub.Connect(t.Context(), fastUser.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { env.Hub.Disconnect(fastConn) })
+	select {
+	case <-fastConn.Out():
+	case <-time.After(time.Second):
+		t.Fatal("fast connection did not receive ready event")
+	}
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		for index := range 160 {
+			data := []byte(fmt.Sprintf(`{"v":1,"type":"unknown","request_id":"slow-%d","payload":{}}`, index))
+			env.Hub.Dispatch(t.Context(), slowConn, data)
+		}
+		env.Hub.Dispatch(t.Context(), fastConn, []byte(`{"v":1,"type":"unknown","request_id":"fast","payload":{}}`))
+	}()
+	select {
+	case <-sent:
+	case <-time.After(time.Second):
+		t.Fatal("slow connection blocked dispatch for another user")
+	}
+	select {
+	case data := <-fastConn.Out():
+		var event dto.Envelope
+		if err := json.Unmarshal(data, &event); err != nil {
+			t.Fatal(err)
+		}
+		if event.Type != "command.error" || event.RequestID != "fast" {
+			t.Fatalf("unexpected reply for fast user: %+v", event)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("fast user was blocked by another connection backlog")
+	}
+	select {
+	case <-slowConn.Done():
+		t.Fatal("slow connection was disconnected")
+	default:
 	}
 }

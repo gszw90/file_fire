@@ -79,6 +79,13 @@ var commands = map[string]struct {
 		}
 		return h.rooms.get(room).transfer(ctx, cmd, v.UserID)
 	}},
+	CmdAttachmentDelete: {true, func(ctx context.Context, h *Hub, cmd Cmd, room string, p json.RawMessage) error {
+		var v AttachmentPayload
+		if err := decode(p, &v); err != nil || v.AttachmentID == "" {
+			return invalid()
+		}
+		return h.rooms.get(room).deleteAttachment(ctx, cmd, v.AttachmentID)
+	}},
 	CmdRoomDissolve: {true, func(ctx context.Context, h *Hub, cmd Cmd, room string, _ json.RawMessage) error {
 		return h.rooms.get(room).dissolve(ctx, cmd)
 	}},

@@ -40,3 +40,7 @@ func (repo *AttachmentRepo) DeleteByRoomWithTx(ctx context.Context, tx *gorm.DB,
 func (repo *AttachmentRepo) All(ctx context.Context) ([]model.Attachment, error) {
 	return repo.BaseRepo.All(repo.GetDB(ctx))
 }
+
+func (repo *AttachmentRepo) DeleteWithTx(ctx context.Context, tx *gorm.DB, roomID, attachmentID string) error {
+	return tx.WithContext(ctx).Model(new(model.Attachment)).Where("id = ? AND room_id = ?", attachmentID, roomID).Delete(&model.Attachment{}).Error
+}

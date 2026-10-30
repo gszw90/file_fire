@@ -37,25 +37,25 @@ type attempt struct {
 	cancel   context.CancelFunc // signals the handler to stop the body read
 }
 
-func (a *attempt) release(rt *Room) {
-	if a.reserved {
-		rt.reserved -= a.size
-		a.reserved = false
+func (attempt *attempt) release(rt *Room) {
+	if attempt.reserved {
+		rt.reserved -= attempt.size
+		attempt.reserved = false
 	}
 }
 
-func (a *attempt) abort(rt *Room, cause *apperr.APIError) {
-	if a.canceled {
+func (attempt *attempt) abort(rt *Room, cause *apperr.APIError) {
+	if attempt.canceled {
 		return
 	}
-	a.canceled, a.cause = true, cause
-	a.release(rt)
-	a.cancel()
+	attempt.canceled, attempt.cause = true, cause
+	attempt.release(rt)
+	attempt.cancel()
 }
 
-func (b *batch) wire() dto.UploadBatch {
-	out := dto.UploadBatch{BatchID: b.id, SubmissionID: b.submissionID, ConnectionID: b.conn.ID, Items: make([]dto.UploadItem, len(b.items))}
-	for i, it := range b.items {
+func (batch *batch) wire() dto.UploadBatch {
+	out := dto.UploadBatch{BatchID: batch.id, SubmissionID: batch.submissionID, ConnectionID: batch.conn.ID, Items: make([]dto.UploadItem, len(batch.items))}
+	for i, it := range batch.items {
 		out.Items[i] = it.UploadItem
 	}
 	return out
@@ -63,20 +63,20 @@ func (b *batch) wire() dto.UploadBatch {
 
 // cancel ends the batch: running streams abort and the user's upload lock is
 // released. Succeeded items stay; pending items simply never run.
-func (b *batch) cancel(rt *Room, cause *apperr.APIError) {
-	if !b.active {
+func (batch *batch) cancel(rt *Room, cause *apperr.APIError) {
+	if !batch.active {
 		return
 	}
-	b.active = false
-	b.finishedAt = time.Now()
-	if rt.active[b.userID] == b {
-		delete(rt.active, b.userID)
+	batch.active = false
+	batch.finishedAt = time.Now()
+	if rt.active[batch.userID] == batch {
+		delete(rt.active, batch.userID)
 	}
-	for _, it := range b.items {
-		if it.att != nil {
-			it.att.abort(rt, cause)
-			it.att = nil
-			it.Status, it.Error = dto.ItemFailed, cause
+	for _, item := range batch.items {
+		if item.att != nil {
+			item.att.abort(rt, cause)
+			item.att = nil
+			item.Status, item.Error = dto.ItemFailed, cause
 		}
 	}
 }
@@ -101,8 +101,8 @@ type ItemUpload struct {
 // Finish ends the stream (ferr: receive failure). Membership and cancellation
 // are rechecked under the room lock: the body was read without it. commit
 // reports existing if an earlier attempt already published the item.
-func (u *ItemUpload) Finish(ctx context.Context, ferr *apperr.APIError, path string, commit func() (msg dto.ChatMessage, existing bool, err error)) (dto.UploadItem, error) {
-	h, rt, it, a := u.h, u.rt, u.it, u.a
+func (upload *ItemUpload) Finish(ctx context.Context, ferr *apperr.APIError, path string, commit func() (msg dto.ChatMessage, existing bool, err error)) (dto.UploadItem, error) {
+	h, rt, it, a := upload.h, upload.rt, upload.it, upload.a
 	defer rt.writers.Done()
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
@@ -120,12 +120,12 @@ func (u *ItemUpload) Finish(ctx context.Context, ferr *apperr.APIError, path str
 	if ferr != nil {
 		return finish(ferr)
 	}
-	b := u.b
+	b := upload.b
 	if it.att != a || a.canceled || !b.active || rt.batches[b.id] != b || !b.conn.subscribed(rt.id) {
 		h.Discard(path)
 		return finish(apperr.Err(apperr.ApiErrCodeInvalidConnection, "上传已取消"))
 	}
-	if _, err := rt.requireMember(ctx, u.UserID); err != nil {
+	if _, err := rt.requireMember(ctx, upload.UserID); err != nil {
 		h.Discard(path)
 		return finish(apperr.AsAPIError(err))
 	}
@@ -162,28 +162,28 @@ func newFileJanitor(files *storage.Files, log *slog.Logger) *fileJanitor {
 	return &fileJanitor{files: files, log: log, pending: map[string]struct{}{}}
 }
 
-func (j *fileJanitor) discard(path string) {
-	if err := j.files.Remove(path); err != nil {
-		j.mu.Lock()
-		j.pending[path] = struct{}{}
-		j.mu.Unlock()
+func (janitor *fileJanitor) discard(path string) {
+	if err := janitor.files.Remove(path); err != nil {
+		janitor.mu.Lock()
+		janitor.pending[path] = struct{}{}
+		janitor.mu.Unlock()
 	}
 }
 
-func (j *fileJanitor) retry() {
-	j.mu.Lock()
-	paths := make([]string, 0, len(j.pending))
-	for p := range j.pending {
+func (janitor *fileJanitor) retry() {
+	janitor.mu.Lock()
+	paths := make([]string, 0, len(janitor.pending))
+	for p := range janitor.pending {
 		paths = append(paths, p)
 	}
-	j.mu.Unlock()
+	janitor.mu.Unlock()
 	for _, p := range paths {
-		if err := j.files.Remove(p); err != nil {
-			j.log.Error("failed publish cleanup", "path", p, "err", err)
+		if err := janitor.files.Remove(p); err != nil {
+			janitor.log.Error("failed publish cleanup", "path", p, "err", err)
 			continue
 		}
-		j.mu.Lock()
-		delete(j.pending, p)
-		j.mu.Unlock()
+		janitor.mu.Lock()
+		delete(janitor.pending, p)
+		janitor.mu.Unlock()
 	}
 }

@@ -51,6 +51,17 @@ func (repo *MessageRepo) At(ctx context.Context, roomID string, seq int64) (*mod
 	return repo.BaseRepo.First(repo.withAttachment(ctx, repo.GetDB(ctx)).Where("messages.room_id = ? AND messages.seq = ?", roomID, seq))
 }
 
+// ByAttachment returns nil when no message carries the attachment.
+func (repo *MessageRepo) ByAttachment(ctx context.Context, roomID, attachmentID string) (*model.Message, error) {
+	return repo.BaseRepo.First(repo.withAttachment(ctx, repo.GetDB(ctx)).Where("messages.room_id = ? AND messages.attachment_id = ?", roomID, attachmentID))
+}
+
+// ToSystemWithTx turns a message into a system notice in place, keeping its seq.
+func (repo *MessageRepo) ToSystemWithTx(ctx context.Context, tx *gorm.DB, message *model.Message) error {
+	return tx.WithContext(ctx).Model(new(model.Message)).Where("id = ?", message.ID).
+		Updates(map[string]any{"kind": model.KindSystem, "text": message.Text, "attachment_id": nil}).Error
+}
+
 // Before returns up to limit messages with seq < before, newest first.
 func (repo *MessageRepo) Before(ctx context.Context, roomID string, before int64, limit int) ([]model.Message, error) {
 	return repo.BaseRepo.All(repo.withAttachment(ctx, repo.GetDB(ctx)).Where("messages.room_id = ? AND messages.seq < ?", roomID, before).

@@ -117,7 +117,8 @@ func TestRestart(t *testing.T) {
 	}
 	var hist dto.HistoryPage
 	a.Do("GET", "/api/room/"+busy+"/message?after_seq=0", nil, &hist)
-	if len(hist.Messages) != 2 || hist.Messages[0].ID != m.ID {
+	// Seq 1 is the join notice.
+	if len(hist.Messages) != 3 || hist.Messages[1].ID != m.ID {
 		t.Fatalf("history after restart: %+v", hist.Messages)
 	}
 	if _, st, _ := decodeBatch(b, busy, bt.BatchID); st != int(apperr.ApiErrCodeUploadBatchNotFound) {

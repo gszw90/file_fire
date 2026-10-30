@@ -43,14 +43,12 @@ const (
 	maxDeviceIDLen = 64
 	readLimit      = 256 << 10
 	pingInterval   = 30 * time.Second
-	pongTimeout    = 10 * time.Second
-	writeTimeout   = 10 * time.Second
 )
 
 // Options are test seams; zero values use real time and crypto/rand.
 type Options struct {
 	Now    func() time.Time
-	Pick   func(n int) int // uniform index in [0,n)
+	Pick   func(n int) (int, error) // uniform index in [0,n)
 	Logger *slog.Logger
 	// NoTimers disables precise deadline timers so tests drive time via CheckRoom/Sweep.
 	NoTimers bool
@@ -107,31 +105,31 @@ func NewHub(cfg config.Config, repos *repo.Repos, files *storage.Files, opt Opti
 }
 
 // recover 恢复在线状态、选举和文件，并按配置检查到期状态。
-func (h *Hub) recover() error {
+func (hub *Hub) recover() error {
 	// 启动恢复独立于请求生命周期。
 	ctx := context.Background()
 
-	now := h.now()
-	err := h.repo.Room.Transaction(ctx, func(tx *gorm.DB) error {
-		if err := h.repo.Member.SetLiveRoomsOfflineWithTx(ctx, tx, now); err != nil {
+	now := hub.now()
+	err := hub.repo.Room.Transaction(ctx, func(tx *gorm.DB) error {
+		if err := hub.repo.Member.SetLiveRoomsOfflineWithTx(ctx, tx, now); err != nil {
 			return err
 		}
-		if err := h.repo.Room.SetLiveOwnersOfflineWithTx(ctx, tx, now); err != nil {
+		if err := hub.repo.Room.SetLiveOwnersOfflineWithTx(ctx, tx, now); err != nil {
 			return err
 		}
-		return h.repo.Election.ResetAllWithTx(ctx, tx)
+		return hub.repo.Election.ResetAllWithTx(ctx, tx)
 	})
 	if err != nil {
 		return fmt.Errorf("recovery: %w", err)
 	}
-	members, err := h.repo.Member.InLiveRooms(ctx)
+	members, err := hub.repo.Member.InLiveRooms(ctx)
 	if err != nil {
 		return fmt.Errorf("recovery: %w", err)
 	}
 	for _, member := range members {
-		h.rooms.get(member.RoomID).graceUntil[member.UserID] = now.Add(h.cfg.MemberGracePeriod)
+		hub.rooms.get(member.RoomID).graceUntil[member.UserID] = now.Add(hub.cfg.MemberGracePeriod)
 	}
-	rooms, err := h.repo.Room.All(ctx)
+	rooms, err := hub.repo.Room.All(ctx)
 	if err != nil {
 		return fmt.Errorf("recovery: %w", err)
 	}
@@ -139,14 +137,14 @@ func (h *Hub) recover() error {
 	for _, room := range rooms {
 		status[room.ID] = room.Status
 	}
-	if err := h.reconcileFiles(ctx, status); err != nil {
+	if err := hub.reconcileFiles(ctx, status); err != nil {
 		return err
 	}
 	for id, roomStatus := range status {
 		if roomStatus == model.RoomDestroying {
-			h.rooms.get(id).cleanup() // failures are logged and retried by the sweeper
+			hub.rooms.get(id).cleanup() // failures are logged and retried by the sweeper
 		} else {
-			h.CheckRoom(ctx, id)
+			hub.CheckRoom(ctx, id)
 		}
 	}
 	return nil
@@ -154,28 +152,29 @@ func (h *Hub) recover() error {
 
 // reconcileFiles makes disk match rows after a crash. A missing or resized
 // referenced file aborts startup rather than serve corrupt data.
-func (h *Hub) reconcileFiles(ctx context.Context, status map[string]string) error {
-	all, err := h.repo.Attachment.All(ctx)
+func (hub *Hub) reconcileFiles(ctx context.Context, status map[string]string) error {
+	attachments, err := hub.repo.Attachment.All(ctx)
 	if err != nil {
 		return err
 	}
 	atts := map[string]model.Attachment{} // "room/id" → attachment
-	for _, attachment := range all {
+	for _, attachment := range attachments {
 		atts[storage.AttachmentPath(attachment.RoomID, attachment.ID)] = attachment
 	}
 	live := func(room string) bool {
 		roomStatus, ok := status[room]
 		return ok && roomStatus != model.RoomDestroying
 	}
-	root := h.files.Rooms.FS()
+	root := hub.files.Rooms.FS()
 	dirs, err := fs.ReadDir(root, ".")
 	if err != nil {
 		return fmt.Errorf("recovery: list rooms: %w", err)
 	}
 	for _, d := range dirs {
 		if !d.IsDir() || !live(d.Name()) {
+			// Remove rooms and their uploads that aren't live and aren't destroying.
 			if !d.IsDir() || status[d.Name()] != model.RoomDestroying {
-				if err := h.files.RemoveRoom(d.Name()); err != nil {
+				if err := hub.files.RemoveRoom(d.Name()); err != nil {
 					return fmt.Errorf("recovery: remove orphan %s: %w", d.Name(), err)
 				}
 			}
@@ -190,39 +189,39 @@ func (h *Hub) reconcileFiles(ctx context.Context, status map[string]string) erro
 			if _, ok := atts[p]; ok && f.Type().IsRegular() {
 				continue
 			}
-			if err := h.files.Rooms.RemoveAll(p); err != nil {
+			if err := hub.files.Rooms.RemoveAll(p); err != nil {
 				return fmt.Errorf("recovery: remove orphan file: %w", err)
 			}
-			h.log.Info("removed orphan upload file", "room_id", d.Name())
+			hub.log.Info("removed orphan upload file", "room_id", d.Name())
 		}
 	}
 	for p, attachment := range atts {
 		if !live(attachment.RoomID) {
 			continue
 		}
-		fi, err := h.files.Rooms.Lstat(p)
+		fi, err := hub.files.Rooms.Lstat(p)
 		if err != nil || !fi.Mode().IsRegular() || fi.Size() != attachment.SizeBytes {
 			return fmt.Errorf("recovery: attachment file missing or damaged (room %s); restore data before starting", attachment.RoomID)
 		}
 	}
-	return h.repo.Room.ReconcileUsedBytes(ctx)
+	return hub.repo.Room.ReconcileUsedBytes(ctx)
 }
 
 // Start marks the hub ready; the application runs maintenance separately.
-func (h *Hub) Start() { h.ready.Store(true) }
+func (hub *Hub) Start() { hub.ready.Store(true) }
 
-func (h *Hub) Ready() bool { return h.ready.Load() && !h.stopping.Load() }
+func (hub *Hub) Ready() bool { return hub.ready.Load() && !hub.stopping.Load() }
 
-func (h *Hub) Config() config.Config { return h.cfg }
+func (hub *Hub) Config() config.Config { return hub.cfg }
 
-func (h *Hub) Now() time.Time { return h.now() }
+func (hub *Hub) Now() time.Time { return hub.now() }
 
 // MessageTime is now at the stored (millisecond) precision, so acks match history.
-func (h *Hub) MessageTime() time.Time { return h.now().UTC().Truncate(time.Millisecond) }
+func (hub *Hub) MessageTime() time.Time { return hub.now().UTC().Truncate(time.Millisecond) }
 
 // User returns the user, or unauthenticated when it no longer exists.
-func (h *Hub) User(ctx context.Context, userID string) (dto.User, error) {
-	user, err := h.repo.User.ByID(ctx, userID)
+func (hub *Hub) User(ctx context.Context, userID string) (dto.User, error) {
+	user, err := hub.repo.User.ByID(ctx, userID)
 	if err != nil {
 		return dto.User{}, err
 	}
@@ -234,26 +233,26 @@ func (h *Hub) User(ctx context.Context, userID string) (dto.User, error) {
 
 // Stop refuses new work, closes realtime connections and cancels transfers.
 // HTTP handlers may still be finishing; call Close after the server stops.
-func (h *Hub) Stop() {
-	h.stopOnce.Do(func() {
-		h.stopping.Store(true)
-		for _, c := range h.conns.all() {
-			h.Disconnect(c)
+func (hub *Hub) Stop() {
+	hub.stopOnce.Do(func() {
+		hub.stopping.Store(true)
+		for _, conn := range hub.conns.all() {
+			hub.Disconnect(conn)
 		}
-		for _, rt := range h.rooms.all() {
-			rt.mu.Lock()
-			rt.cancelAll()
-			rt.mu.Unlock()
+		for _, room := range hub.rooms.all() {
+			room.mu.Lock()
+			room.cancelAll()
+			room.mu.Unlock()
 		}
 	})
 }
 
 // Close stops the hub and waits for upload writers;
 // the caller must also stop maintenance before closing the database and files.
-func (h *Hub) Close() {
-	h.Stop()
-	h.closeOnce.Do(func() {
-		for _, rt := range h.rooms.all() {
+func (hub *Hub) Close() {
+	hub.Stop()
+	hub.closeOnce.Do(func() {
+		for _, rt := range hub.rooms.all() {
 			rt.writers.Wait()
 		}
 	})
@@ -261,35 +260,45 @@ func (h *Hub) Close() {
 
 // Handler serves GET /ws behind NoStore, RequireOrigin and RequireUser, so a
 // refused handshake answers like any API error.
-func (h *Hub) Handler(c *gin.Context) {
-	wsConn, err := ws.Accept(c.Writer, c.Request, &ws.AcceptOptions{InsecureSkipVerify: true, CompressionMode: ws.CompressionDisabled})
+func (hub *Hub) Handler(ctx *gin.Context) {
+	user, err := middleware.UserOf(ctx)
+	if err != nil {
+		middleware.Abort(ctx, err)
+		return
+	}
+	wsConn, err := ws.Accept(ctx.Writer, ctx.Request, &ws.AcceptOptions{InsecureSkipVerify: true, CompressionMode: ws.CompressionDisabled})
 	if err != nil {
 		return
 	}
 	wsConn.SetReadLimit(readLimit)
-	conn, err := h.Connect(c.Request.Context(), middleware.UserOf(c).UserID)
+	conn, err := hub.Connect(ctx.Request.Context(), user.UserID)
 	if err != nil {
 		_ = wsConn.Close(ws.StatusTryAgainLater, "not ready")
 		return
 	}
-	h.serve(c.Request.Context(), wsConn, conn)
+	hub.serve(ctx.Request.Context(), wsConn, conn)
 }
 
-func (h *Hub) serve(parent context.Context, wsConn *ws.Conn, conn *Conn) {
+func (hub *Hub) serve(parent context.Context, wsConn *ws.Conn, conn *Conn) {
 	ctx, cancel := context.WithCancel(parent)
 	defer func() {
 		cancel()
-		h.Disconnect(conn)
+		hub.Disconnect(conn)
 		_ = wsConn.CloseNow()
+	}()
+	go func() {
+		select {
+		case <-conn.Done():
+			cancel()
+		case <-ctx.Done():
+		}
 	}()
 	go func() { // single writer: events leave in queue (commit) order
 		defer cancel()
 		for {
 			select {
 			case msg := <-conn.Out():
-				wsCtx, wsCancel := context.WithTimeout(ctx, writeTimeout)
-				err := wsConn.Write(wsCtx, ws.MessageText, msg)
-				wsCancel()
+				err := wsConn.Write(ctx, ws.MessageText, msg)
 				if err != nil {
 					return
 				}
@@ -309,9 +318,7 @@ func (h *Hub) serve(parent context.Context, wsConn *ws.Conn, conn *Conn) {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				pingCtx, pingCancel := context.WithTimeout(ctx, pongTimeout)
-				err := wsConn.Ping(pingCtx)
-				pingCancel()
+				err := wsConn.Ping(ctx)
 				if err != nil {
 					cancel()
 					return
@@ -327,17 +334,17 @@ func (h *Hub) serve(parent context.Context, wsConn *ws.Conn, conn *Conn) {
 		if typ != ws.MessageText {
 			continue
 		}
-		h.Dispatch(ctx, conn, data)
+		hub.Dispatch(ctx, conn, data)
 	}
 }
 
 // Connect registers a page. connection.ready carries the connection id the
 // page must quote when it uploads over HTTP.
-func (h *Hub) Connect(ctx context.Context, userID string) (*Conn, error) {
-	if !h.Ready() {
+func (hub *Hub) Connect(ctx context.Context, userID string) (*Conn, error) {
+	if !hub.Ready() {
 		return nil, apperr.Err(apperr.ApiErrCodeStorageUnavailable, "服务未就绪")
 	}
-	user, err := h.User(ctx, userID)
+	user, err := hub.User(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -346,14 +353,15 @@ func (h *Hub) Connect(ctx context.Context, userID string) (*Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Conn{ID: id, UserID: userID, out: make(chan []byte, outQueueSize), done: make(chan struct{}), rooms: map[string]struct{}{}}
-	h.conns.add(c)
-	h.send(c, ready)
-	return c, nil
+	conn := &Conn{ID: id, UserID: userID, out: make(chan []byte, outQueueSize), done: make(chan struct{}), rooms: map[string]struct{}{}}
+	go conn.forward()
+	hub.conns.add(conn)
+	hub.send(conn, ready)
+	return conn, nil
 }
 
 // Disconnect removes the connection from all rooms (idempotent).
-func (h *Hub) Disconnect(conn *Conn) {
+func (hub *Hub) Disconnect(conn *Conn) {
 	// 断线清理不能随连接取消。
 	ctx := context.Background()
 
@@ -370,44 +378,39 @@ func (h *Hub) Disconnect(conn *Conn) {
 	conn.mu.Unlock()
 	conn.closeDone()
 
-	h.conns.remove(conn)
+	hub.conns.remove(conn)
 
 	for _, id := range rooms {
-		rt := h.rooms.get(id)
-		rt.mu.Lock()
-		rt.dropConnLocked(ctx, conn)
-		if !h.stopping.Load() {
-			rt.broadcastSnapshot(ctx)
+		room := hub.rooms.get(id)
+		room.mu.Lock()
+		snapshotChanged := room.dropConnLocked(ctx, conn)
+		// 快照发生改变且服务未停止则广播快照
+		if snapshotChanged && !hub.stopping.Load() {
+			room.broadcastSnapshot(ctx)
 		}
-		rt.mu.Unlock()
+		room.mu.Unlock()
 	}
-}
-
-// kill closes a slow connection. Cleanup runs outside the caller's locks.
-func (h *Hub) kill(conn *Conn) {
-	conn.closeDone()
-	go h.Disconnect(conn)
 }
 
 // schedule runs CheckRoom for roomID at (or shortly after) at. Callbacks are
 // harmless when stale: CheckRoom re-evaluates the current persisted state.
-func (h *Hub) schedule(roomID string, at time.Time) {
-	if h.noTimers {
+func (hub *Hub) schedule(roomID string, at time.Time) {
+	if hub.noTimers {
 		return
 	}
-	d := max(at.Sub(h.now()), 0) + 50*time.Millisecond
+	d := max(at.Sub(hub.now()), 0) + 50*time.Millisecond
 	time.AfterFunc(d, func() {
-		if !h.stopping.Load() {
+		if !hub.stopping.Load() {
 			// 定时检查独立于请求生命周期。
-			h.CheckRoom(context.Background(), roomID)
+			hub.CheckRoom(context.Background(), roomID)
 		}
 	})
 }
 
 // RunMaintenance checks room deadlines and retries cleanup until ctx is canceled.
 // The application owns its goroutine and must wait for it before closing storage.
-func (h *Hub) RunMaintenance(ctx context.Context, interval time.Duration) {
-	if h.noTimers {
+func (hub *Hub) RunMaintenance(ctx context.Context, interval time.Duration) {
+	if hub.noTimers {
 		return
 	}
 	t := time.NewTicker(interval)
@@ -417,31 +420,31 @@ func (h *Hub) RunMaintenance(ctx context.Context, interval time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			h.Sweep(ctx)
+			hub.Sweep(ctx)
 		}
 	}
 }
 
 // Sweep is the safety net for what precise timers miss: they are not
 // rescheduled after a restart or a failed write, and bans have none.
-func (h *Hub) Sweep(ctx context.Context) {
-	if err := h.repo.Ban.DeleteExpired(ctx, h.now()); err != nil {
-		h.log.Error("ban sweep failed", "err", err)
+func (hub *Hub) Sweep(ctx context.Context) {
+	if err := hub.repo.Ban.DeleteExpired(ctx, hub.now()); err != nil {
+		hub.log.Error("ban sweep failed", "err", err)
 	}
-	h.janitor.retry()
-	rooms, err := h.repo.Room.All(ctx)
+	hub.janitor.retry()
+	rooms, err := hub.repo.Room.All(ctx)
 	if err != nil {
-		h.log.Error("sweep failed", "err", err)
+		hub.log.Error("sweep failed", "err", err)
 		return
 	}
 	for _, room := range rooms {
 		if room.Status == model.RoomDestroying {
-			h.rooms.get(room.ID).cleanup()
+			hub.rooms.get(room.ID).cleanup()
 		} else {
-			h.CheckRoom(ctx, room.ID)
+			hub.CheckRoom(ctx, room.ID)
 		}
 	}
-	for _, rt := range h.rooms.all() {
+	for _, rt := range hub.rooms.all() {
 		rt.mu.Lock()
 		retry := rt.destroying && !rt.cleaning
 		for id, uploadBatch := range rt.batches {
@@ -457,61 +460,50 @@ func (h *Hub) Sweep(ctx context.Context) {
 }
 
 // CheckRoom asks the room to apply any deadlines that are due.
-func (h *Hub) CheckRoom(ctx context.Context, roomID string) {
-	h.rooms.get(roomID).checkDeadlines(ctx)
+func (hub *Hub) CheckRoom(ctx context.Context, roomID string) {
+	hub.rooms.get(roomID).checkDeadlines(ctx)
 }
 
 // Event delivery to pages and users.
 
 // encode builds a fan-out event. The change is already committed, so a failure
 // is logged and nil returned (send skips it); clients catch up via snapshot.
-func (h *Hub) encode(typ, roomID string, payload any) []byte {
+func (hub *Hub) encode(typ, roomID string, payload any) []byte {
 	msg, err := event(typ, roomID, "", payload)
 	if err != nil {
-		h.log.Error("event encode failed", "type", typ, "room_id", roomID, "err", err)
+		hub.log.Error("event encode failed", "type", typ, "room_id", roomID, "err", err)
 	}
 	return msg
 }
 
-// send never blocks: a full queue closes the connection and the client
-// refills from history.
-func (h *Hub) send(conn *Conn, msg []byte) {
-	if msg == nil {
-		return
-	}
-	select {
-	case <-conn.done:
-		return
-	default:
-	}
-	select {
-	case conn.out <- msg:
-	default:
-		h.kill(conn)
+// send 暂存积压消息，不阻塞房间操作。
+func (hub *Hub) send(conn *Conn, msg []byte) {
+	if msg != nil {
+		conn.enqueue(msg)
 	}
 }
 
-func (h *Hub) sendUser(userID string, msg []byte) {
-	for _, c := range h.conns.ofUser(userID) {
-		h.send(c, msg)
+func (hub *Hub) sendUser(userID string, msg []byte) {
+	for _, c := range hub.conns.ofUser(userID) {
+		hub.send(c, msg)
 	}
 }
 
 // roomsChanged tells every connection of the users to refetch GET /api/rooms.
-func (h *Hub) roomsChanged(userIDs ...string) {
-	msg := h.encode(EvtRoomsChanged, "", struct{}{})
+func (hub *Hub) roomsChanged(userIDs ...string) {
+	msg := hub.encode(EvtRoomsChanged, "", struct{}{})
 	for _, userID := range slices.Compact(slices.Sorted(slices.Values(userIDs))) {
-		h.sendUser(userID, msg)
+		hub.sendUser(userID, msg)
 	}
 }
 
 // OnlineCount counts members shown online (connected or within grace).
 // It never changes presence.
-func (h *Hub) OnlineCount(ctx context.Context, roomID string) (int, error) {
-	rt := h.rooms.get(roomID)
+func (hub *Hub) OnlineCount(ctx context.Context, roomID string) (int, error) {
+	rt := hub.rooms.get(roomID)
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	members, err := h.repo.Member.List(ctx, rt.id)
+	members, err := hub.repo.Member.List(ctx, rt.id)
 	n := 0
 	for _, member := range members {
 		if rt.displayOnline(member) {
@@ -524,14 +516,14 @@ func (h *Hub) OnlineCount(ctx context.Context, roomID string) (int, error) {
 // Access: room expiry, invitations, device hash.
 
 // Expired reports whether an empty room has outlived its retention.
-func (h *Hub) Expired(emptySince sql.NullTime) bool {
-	return emptySince.Valid && !h.now().Before(emptySince.Time.Add(h.cfg.EmptyRetention))
+func (hub *Hub) Expired(emptySince sql.NullTime) bool {
+	return emptySince.Valid && !hub.now().Before(emptySince.Time.Add(hub.cfg.EmptyRetention))
 }
 
 // WithMember runs fn under the room lock after the membership check; fn may be
 // nil and must not block.
-func (h *Hub) WithMember(ctx context.Context, roomID, userID string, fn func(rt *Room) error) error {
-	rt := h.rooms.get(roomID)
+func (hub *Hub) WithMember(ctx context.Context, roomID, userID string, fn func(rt *Room) error) error {
+	rt := hub.rooms.get(roomID)
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	if _, err := rt.requireMember(ctx, userID); err != nil {
@@ -545,19 +537,27 @@ func (h *Hub) WithMember(ctx context.Context, roomID, userID string, fn func(rt 
 
 // newInvite stores a fresh one-time invitation and returns its URL; the
 // plaintext secret leaves only in that URL and is never stored.
-func (h *Hub) newInvite(ctx context.Context, tx *gorm.DB, roomID, userID string) (string, error) {
+func (hub *Hub) newInvite(ctx context.Context, tx *gorm.DB, roomID, userID string) (string, error) {
 	secret := model.NewSecret()
-	if err := h.repo.Invitation.CreateWithTx(ctx, tx, &model.Invitation{Base: model.Base{ID: model.NewID(), CreatedAt: h.now()}, RoomID: roomID, SecretHash: model.HashSecret(secret), CreatedBy: userID}); err != nil {
+	if err := hub.repo.Invitation.CreateWithTx(ctx, tx, &model.Invitation{
+		Base: model.Base{
+			ID:        model.NewID(),
+			CreatedAt: hub.now(),
+		},
+		RoomID:     roomID,
+		SecretHash: model.HashSecret(secret),
+		CreatedBy:  userID,
+	}); err != nil {
 		return "", err
 	}
-	return h.cfg.InviteURL(roomID, secret), nil
+	return hub.cfg.InviteURL(roomID, secret), nil
 }
 
 // CreateInvite issues another independent invitation (members only); used by
 // POST /api/room/:id/invite.
-func (h *Hub) CreateInvite(ctx context.Context, userID, roomID string) (url string, err error) {
-	err = h.WithMember(ctx, roomID, userID, func(*Room) error {
-		url, err = h.newInvite(ctx, h.repo.Invitation.GetDB(ctx), roomID, userID)
+func (hub *Hub) CreateInvite(ctx context.Context, userID, roomID string) (url string, err error) {
+	err = hub.WithMember(ctx, roomID, userID, func(*Room) error {
+		url, err = hub.newInvite(ctx, hub.repo.Invitation.GetDB(ctx), roomID, userID)
 		return err
 	})
 	return url, err
@@ -565,11 +565,11 @@ func (h *Hub) CreateInvite(ctx context.Context, userID, roomID string) (url stri
 
 // deviceHash validates the browser's random device id (kept in localStorage)
 // and returns its HMAC-SHA256, so the raw id is never stored.
-func (h *Hub) deviceHash(deviceID string) (string, error) {
+func (hub *Hub) deviceHash(deviceID string) (string, error) {
 	if deviceID == "" || len(deviceID) > maxDeviceIDLen {
 		return "", apperr.ErrInvalid("设备信息无效")
 	}
-	mac := hmac.New(sha256.New, h.files.DeviceKey)
+	mac := hmac.New(sha256.New, hub.files.DeviceKey)
 	mac.Write([]byte(deviceID))
 	return hex.EncodeToString(mac.Sum(nil)), nil
 }
@@ -579,7 +579,7 @@ func (h *Hub) deviceHash(deviceID string) (string, error) {
 
 // Dispatch validates the envelope and runs one command; failures are
 // answered with command.error carrying the same request_id.
-func (h *Hub) Dispatch(ctx context.Context, conn *Conn, data []byte) {
+func (hub *Hub) Dispatch(ctx context.Context, conn *Conn, data []byte) {
 	var env dto.Envelope
 	err := json.Unmarshal(data, &env)
 	cmd := Cmd{Conn: conn, RequestID: env.RequestID}
@@ -592,53 +592,53 @@ func (h *Hub) Dispatch(ctx context.Context, conn *Conn, data []byte) {
 	case env.Payload == nil:
 		err = invalid()
 	default:
-		err = c.run(ctx, h, cmd, env.RoomID, env.Payload)
+		err = c.run(ctx, hub, cmd, env.RoomID, env.Payload)
 	}
 	if err != nil {
-		h.replyError(cmd, env.RoomID, err)
+		hub.replyError(cmd, env.RoomID, err)
 	}
 }
 
 // replyError queues command.error for a failed command.
-func (h *Hub) replyError(cmd Cmd, roomID string, err error) {
+func (hub *Hub) replyError(cmd Cmd, roomID string, err error) {
 	msg, encErr := event(EvtCommandError, roomID, cmd.RequestID, apperr.ForClient(err))
 	if encErr != nil {
-		h.log.Error("event encode failed", "type", EvtCommandError, "room_id", roomID, "err", encErr)
+		hub.log.Error("event encode failed", "type", EvtCommandError, "room_id", roomID, "err", encErr)
 		return
 	}
-	h.send(cmd.Conn, msg)
+	hub.send(cmd.Conn, msg)
 }
 
 // ack queues command.ack; if it cannot be encoded the caller still gets an
 // answer for its request_id, as command.error.
-func (h *Hub) ack(cmd Cmd, roomID string, payload any) {
+func (hub *Hub) ack(cmd Cmd, roomID string, payload any) {
 	msg, err := event(EvtCommandAck, roomID, cmd.RequestID, payload)
 	if err != nil {
-		h.replyError(cmd, roomID, err)
+		hub.replyError(cmd, roomID, err)
 		return
 	}
-	h.send(cmd.Conn, msg)
+	hub.send(cmd.Conn, msg)
 }
 
 // rename changes the nickname; history reads resolve the current sender name.
-func (h *Hub) rename(ctx context.Context, cmd Cmd, nickname string) error {
+func (hub *Hub) rename(ctx context.Context, cmd Cmd, nickname string) error {
 	n, err := validNickname(nickname)
 	if err != nil {
 		return err
 	}
 	userID := cmd.Conn.UserID
-	if err := h.repo.User.SetNickname(ctx, userID, n); err != nil {
+	if err := hub.repo.User.SetNickname(ctx, userID, n); err != nil {
 		return err
 	}
 	payload := dto.User{UserID: userID, Nickname: n}
-	h.ack(cmd, "", payload)
-	h.sendUser(userID, h.encode(EvtUserRenamed, "", payload))
-	rooms, err := h.repo.Member.RoomIDs(ctx, userID)
+	hub.ack(cmd, "", payload)
+	hub.sendUser(userID, hub.encode(EvtUserRenamed, "", payload))
+	rooms, err := hub.repo.Member.RoomIDs(ctx, userID)
 	if err != nil {
 		return nil // rename itself succeeded; snapshots refresh on next change
 	}
 	for _, id := range rooms {
-		rt := h.rooms.get(id)
+		rt := hub.rooms.get(id)
 		rt.mu.Lock()
 		rt.broadcastSnapshot(ctx)
 		rt.mu.Unlock()
@@ -652,14 +652,14 @@ func (h *Hub) rename(ctx context.Context, cmd Cmd, nickname string) error {
 // CreateBatch takes the user's upload lock for one page; replaying the same
 // submission returns the original batch. prepare runs under the room lock so
 // earlier results cannot change meanwhile.
-func (h *Hub) CreateBatch(ctx context.Context, userID, roomID string, req dto.BatchRequest, prepare func() ([]dto.UploadItem, error)) (dto.UploadBatch, bool, error) {
-	rt := h.rooms.get(roomID)
+func (hub *Hub) CreateBatch(ctx context.Context, userID, roomID string, req dto.BatchRequest, prepare func() ([]dto.UploadItem, error)) (dto.UploadBatch, bool, error) {
+	rt := hub.rooms.get(roomID)
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	if _, err := rt.requireMember(ctx, userID); err != nil {
 		return dto.UploadBatch{}, false, err
 	}
-	conn := h.conns.get(req.ConnectionID)
+	conn := hub.conns.get(req.ConnectionID)
 	if conn == nil || conn.UserID != userID {
 		return dto.UploadBatch{}, false, apperr.Err(apperr.ApiErrCodeInvalidConnection, "连接无效")
 	}
@@ -689,8 +689,8 @@ func (h *Hub) CreateBatch(ctx context.Context, userID, roomID string, req dto.Ba
 }
 
 // GetBatch returns the batch state, used when an item result is uncertain.
-func (h *Hub) GetBatch(ctx context.Context, userID, roomID, batchID string) (dto.UploadBatch, error) {
-	rt := h.rooms.get(roomID)
+func (hub *Hub) GetBatch(ctx context.Context, userID, roomID, batchID string) (dto.UploadBatch, error) {
+	rt := hub.rooms.get(roomID)
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	uploadBatch, err := rt.findBatch(ctx, userID, batchID)
@@ -701,8 +701,8 @@ func (h *Hub) GetBatch(ctx context.Context, userID, roomID, batchID string) (dto
 }
 
 // CompleteBatch ends the batch and releases the lock (idempotent).
-func (h *Hub) CompleteBatch(ctx context.Context, userID, roomID, batchID string) error {
-	rt := h.rooms.get(roomID)
+func (hub *Hub) CompleteBatch(ctx context.Context, userID, roomID, batchID string) error {
+	rt := hub.rooms.get(roomID)
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	uploadBatch, err := rt.findBatch(ctx, userID, batchID)
@@ -717,8 +717,8 @@ func (h *Hub) CompleteBatch(ctx context.Context, userID, roomID, batchID string)
 }
 
 // BeginItem 校验上传约束，成功项通过 done 返回。
-func (h *Hub) BeginItem(ctx context.Context, userID string, req dto.PutItemRequest, declared int64) (upload *ItemUpload, done *dto.UploadItem, err error) {
-	rt := h.rooms.get(req.RoomID)
+func (hub *Hub) BeginItem(ctx context.Context, userID string, req dto.PutItemRequest, declared int64) (upload *ItemUpload, done *dto.UploadItem, err error) {
+	rt := hub.rooms.get(req.RoomID)
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	uploadBatch, err := rt.findBatch(ctx, userID, req.BatchID)
@@ -752,7 +752,7 @@ func (h *Hub) BeginItem(ctx context.Context, userID string, req dto.PutItemReque
 	if !uploadBatch.conn.subscribed(req.RoomID) {
 		return nil, nil, apperr.Err(apperr.ApiErrCodeInvalidConnection, "上传页面已断开")
 	}
-	room, err := h.repo.Room.Get(ctx, req.RoomID)
+	room, err := hub.repo.Room.Get(ctx, req.RoomID)
 	if err != nil || room == nil {
 		return nil, nil, apperr.Err(apperr.ApiErrCodeStorageUnavailable, "存储暂时不可用")
 	}
@@ -773,17 +773,17 @@ func (h *Hub) BeginItem(ctx context.Context, userID string, req dto.PutItemReque
 	uploadItem.started, uploadItem.att = true, attempt
 	uploadItem.Status, uploadItem.Error = dto.ItemUploading, nil
 	rt.writers.Add(1)
-	return &ItemUpload{h: h, rt: rt, b: uploadBatch, it: uploadItem, a: attempt, UserID: userID, RoomID: req.RoomID, Ctx: streamCtx,
+	return &ItemUpload{h: hub, rt: rt, b: uploadBatch, it: uploadItem, a: attempt, UserID: userID, RoomID: req.RoomID, Ctx: streamCtx,
 		Name: uploadItem.Name, ClientMessageID: uploadItem.ClientMessageID, SubmissionID: uploadBatch.submissionID, Size: uploadItem.SizeBytes}, nil, nil
 }
 
 // Discard removes a file that ended up unreferenced; a failed removal is
 // retried by the sweeper.
-func (h *Hub) Discard(path string) {
-	h.janitor.discard(path)
+func (hub *Hub) Discard(path string) {
+	hub.janitor.discard(path)
 }
 
 // createRoom allocates a runtime and forwards the creation request.
-func (h *Hub) createRoom(ctx context.Context, cmd Cmd) error {
-	return h.rooms.get(model.NewID()).create(ctx, cmd)
+func (hub *Hub) createRoom(ctx context.Context, cmd Cmd) error {
+	return hub.rooms.get(model.NewID()).create(ctx, cmd)
 }

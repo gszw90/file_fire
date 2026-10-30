@@ -60,7 +60,7 @@ type Env struct {
 	Cfg   config.Config
 	URL   string
 	Clock *Clock
-	Pick  atomic.Value // func(n int) int
+	Pick  atomic.Value // func(n int) (int, error)
 	// AfterRename, when set before Start/Restart, pauses uploads between file
 	// rename and database commit.
 	AfterRename func()
@@ -74,9 +74,14 @@ type Env struct {
 func Start(t testing.TB, mod func(*config.Config)) *Env {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	e := &Env{T: t, Clock: &Clock{t: time.Date(2026, 10, 19, 8, 0, 0, 0, time.UTC)}}
-	e.Pick.Store(func(n int) int { return 0 })
+	e.Pick.Store(func(n int) (int, error) { return 0, nil })
 	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		e.h.Load().(http.Handler).ServeHTTP(w, r)
+		handler, valid := e.h.Load().(http.Handler)
+		if !valid {
+			http.Error(w, "service is not ready", http.StatusServiceUnavailable)
+			return
+		}
+		handler.ServeHTTP(w, r)
 	}))
 	e.URL = e.srv.URL
 	e.Cfg = config.Default(t.TempDir())
@@ -103,8 +108,14 @@ func (e *Env) open() {
 // startup (recovery) error instead of failing the test.
 func (e *Env) TryOpen() error {
 	a, cleanup, err := gen.NewApp(e.Cfg, websocket.Options{
-		Now:      e.Clock.Now,
-		Pick:     func(n int) int { return e.Pick.Load().(func(int) int)(n) },
+		Now: e.Clock.Now,
+		Pick: func(n int) (int, error) {
+			pick, valid := e.Pick.Load().(func(int) (int, error))
+			if !valid || pick == nil {
+				return 0, fmt.Errorf("election picker is not configured")
+			}
+			return pick(n)
+		},
 		NoTimers: true,
 		Logger:   slog.New(slog.NewTextHandler(testLog{e.T}, &slog.HandlerOptions{Level: slog.LevelError})),
 		AfterPublishRename: func() {
@@ -389,14 +400,13 @@ func (p *Page) Snapshot(room string) dto.RoomSnapshot {
 	return snap
 }
 
-// CreateRoom creates a room from page p and returns room id and invite URL.
+// CreateRoom creates a room from page p and returns room id and a fresh invite URL.
 func (p *Page) CreateRoom() (string, string) {
 	var r struct {
-		RoomID    string `json:"room_id"`
-		InviteURL string `json:"invite_url"`
+		RoomID string `json:"room_id"`
 	}
 	json.Unmarshal(p.MustCmd("room.create", "", map[string]any{}), &r)
-	return r.RoomID, r.InviteURL
+	return r.RoomID, p.c.Invite(r.RoomID)
 }
 
 // Secret extracts the invite secret from an invite URL fragment.

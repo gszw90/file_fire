@@ -2,8 +2,14 @@ package middleware_test
 
 import (
 	"context"
+	"file_fire/internal/dto"
 	apperr "file_fire/internal/errors"
+	"file_fire/internal/handler"
+	"file_fire/internal/middleware"
+	"file_fire/internal/websocket"
+	"github.com/gin-gonic/gin"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -72,5 +78,59 @@ func TestMiddlewareOriginAndIdentity(t *testing.T) {
 	}
 	if r := a.Raw("GET", "/", nil, nil); r.StatusCode != 404 {
 		t.Fatalf("API-only build must 404 pages, got %d", r.StatusCode)
+	}
+}
+
+func TestUserOf(t *testing.T) {
+	cases := []struct {
+		name    string
+		value   any
+		present bool
+		wantID  string
+	}{
+		{name: "missing"},
+		{name: "wrong type", value: "user", present: true},
+		{name: "nil", present: true},
+		{name: "empty user", value: dto.User{}, present: true},
+		{name: "valid user", value: dto.User{UserID: "user-1"}, present: true, wantID: "user-1"},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			if testCase.present {
+				ctx.Set("file_fire.user", testCase.value)
+			}
+			user, err := middleware.UserOf(ctx)
+			if testCase.wantID == "" {
+				if err == nil || apperr.AsAPIError(err).Code != apperr.ApiErrCodeUnauthenticated || user.UserID != "" {
+					t.Fatalf("invalid identity: user=%+v err=%v", user, err)
+				}
+				return
+			}
+			if err != nil || user.UserID != testCase.wantID {
+				t.Fatalf("valid identity: user=%+v err=%v", user, err)
+			}
+		})
+	}
+}
+
+func TestHandlersRejectMissingUser(t *testing.T) {
+	var hub *websocket.Hub
+	for name, handle := range map[string]gin.HandlerFunc{
+		"HTTP":      handler.NewRoomHandler(nil).List,
+		"WebSocket": hub.Handler,
+	} {
+		t.Run(name, func(t *testing.T) {
+			router := gin.New()
+			router.GET("/", handle)
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+			response := recorder.Result()
+			defer response.Body.Close()
+			code, err := testsrv.Decode(response, nil)
+			if response.StatusCode != http.StatusOK || code != int(apperr.ApiErrCodeUnauthenticated) {
+				t.Fatalf("missing identity: status=%d code=%d err=%v", response.StatusCode, code, err)
+			}
+		})
 	}
 }

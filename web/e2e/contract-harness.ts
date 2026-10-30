@@ -240,7 +240,7 @@ export async function mockContract(page: Page) {
         case "room.create":
           created = true;
           member = true;
-          ack({ room_id: snapshot.room_id, invite_url: "unused" });
+          ack({ room_id: snapshot.room_id });
           snap();
           emit("rooms.changed", {}, undefined);
           break;

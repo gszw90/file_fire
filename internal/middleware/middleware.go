@@ -92,7 +92,14 @@ func RequireUser(identify func(ctx context.Context, credential string) (dto.User
 }
 
 // UserOf returns the user set by RequireUser.
-func UserOf(c *gin.Context) dto.User { return c.MustGet(userKey).(dto.User) }
+func UserOf(c *gin.Context) (dto.User, error) {
+	value, exists := c.Get(userKey)
+	user, valid := value.(dto.User)
+	if !exists || !valid || user.UserID == "" {
+		return dto.User{}, apperr.Err(apperr.ApiErrCodeUnauthenticated, "身份无效或已失效")
+	}
+	return user, nil
+}
 
 // Abort writes the error response and stops the handler chain.
 func Abort(c *gin.Context, err error) {

@@ -2,6 +2,7 @@ package websocket_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -50,16 +51,16 @@ func newElRoom(t *testing.T, n int) *elRoom {
 	return r
 }
 
-func (r *elRoom) advance(d time.Duration) {
-	r.e.Clock.Advance(d)
-	r.e.Hub.CheckRoom(r.t.Context(), r.room)
+func (electionRoom *elRoom) advance(d time.Duration) {
+	electionRoom.e.Clock.Advance(d)
+	electionRoom.e.Hub.CheckRoom(electionRoom.t.Context(), electionRoom.room)
 }
 
 // waitEl waits until page i's latest snapshot election satisfies ok.
-func (r *elRoom) waitEl(i int, ok func(*dto.ElectionState) bool) *dto.ElectionState {
+func (electionRoom *elRoom) waitEl(i int, ok func(*dto.ElectionState) bool) *dto.ElectionState {
 	var el *dto.ElectionState
-	testsrv.Eventually(r.t, func() bool {
-		el = r.ps[i].Snapshot(r.room).Election
+	testsrv.Eventually(electionRoom.t, func() bool {
+		el = electionRoom.ps[i].Snapshot(electionRoom.room).Election
 		return ok(el)
 	}, "election state")
 	return el
@@ -67,29 +68,29 @@ func (r *elRoom) waitEl(i int, ok func(*dto.ElectionState) bool) *dto.ElectionSt
 
 // waitOwner waits until the room's owner is want (commands ack before the
 // settlement they trigger is committed).
-func (r *elRoom) waitOwner(want *testsrv.Client) {
-	r.t.Helper()
-	testsrv.Eventually(r.t, func() bool { o := r.ownerID(); return o != nil && *o == want.UserID }, "owner "+want.UserID)
+func (electionRoom *elRoom) waitOwner(want *testsrv.Client) {
+	electionRoom.t.Helper()
+	testsrv.Eventually(electionRoom.t, func() bool { o := electionRoom.ownerID(); return o != nil && *o == want.UserID }, "owner "+want.UserID)
 }
 
-func (r *elRoom) ownerID() *string {
+func (electionRoom *elRoom) ownerID() *string {
 	var v *string
-	r.e.DB().QueryRow(`SELECT owner_id FROM rooms WHERE id = ?`, r.room).Scan(&v)
+	electionRoom.e.DB().QueryRow(`SELECT owner_id FROM rooms WHERE id = ?`, electionRoom.room).Scan(&v)
 	return v
 }
 
-func (r *elRoom) result(i int) dto.ElectionResult {
-	ev := r.ps[i].Wait("election.result", r.room)
+func (electionRoom *elRoom) result(i int) dto.ElectionResult {
+	ev := electionRoom.ps[i].Wait("election.result", electionRoom.room)
 	var res dto.ElectionResult
 	json.Unmarshal(ev.Payload, &res)
 	return res
 }
 
-func (r *elRoom) ownerLeaves() *dto.ElectionState {
-	r.op.MustCmd("room.leave", r.room, map[string]any{})
-	el := r.waitEl(0, func(el *dto.ElectionState) bool { return el != nil })
-	if el.Phase != model.PhaseNomination || el.Deadline == nil || !el.Deadline.Equal(r.e.Clock.Now().Add(time.Minute)) {
-		r.t.Fatalf("nomination not started: %+v", el)
+func (electionRoom *elRoom) ownerLeaves() *dto.ElectionState {
+	electionRoom.op.MustCmd("room.leave", electionRoom.room, map[string]any{})
+	el := electionRoom.waitEl(0, func(el *dto.ElectionState) bool { return el != nil })
+	if el.Phase != model.PhaseNomination || el.Deadline == nil || !el.Deadline.Equal(electionRoom.e.Clock.Now().Add(time.Minute)) {
+		electionRoom.t.Fatalf("nomination not started: %+v", el)
 	}
 	return el
 }
@@ -97,7 +98,7 @@ func (r *elRoom) ownerLeaves() *dto.ElectionState {
 func TestElectionZeroOneMany(t *testing.T) {
 	t.Run("zero candidates → random online member", func(t *testing.T) {
 		r := newElRoom(t, 3)
-		r.e.Pick.Store(func(n int) int { return n - 1 })
+		r.e.Pick.Store(func(n int) (int, error) { return n - 1, nil })
 		r.ownerLeaves()
 		r.advance(59 * time.Second)
 		if r.ownerID() != nil {
@@ -108,7 +109,7 @@ func TestElectionZeroOneMany(t *testing.T) {
 		if res := r.result(0); res.Outcome != "random" || *res.WinnerID != r.cs[2].UserID || res.Tally == nil {
 			t.Fatalf("result %+v", res)
 		}
-		if n := r.e.Count(`SELECT COUNT(*) FROM messages WHERE room_id = ? AND kind = 'system'`, r.room); n != 1 {
+		if n := r.e.Count(`SELECT COUNT(*) FROM messages WHERE room_id = ? AND kind = 'system' AND text LIKE '%成为新的所有者'`, r.room); n != 1 {
 			t.Fatal("system message missing")
 		}
 		// The new owner can manage immediately; the room is active again.
@@ -197,7 +198,7 @@ func vote(r *elRoom, i int, id string, round int, cand *testsrv.Client) {
 func TestElectionTiesAndAbstain(t *testing.T) {
 	t.Run("ties advance only tied; third round tie → random among tied", func(t *testing.T) {
 		r := newElRoom(t, 4)
-		r.e.Pick.Store(func(n int) int { return 1 })
+		r.e.Pick.Store(func(n int) (int, error) { return 1, nil })
 		el := r.ownerLeaves()
 		for i := range 3 {
 			r.ps[i].MustCmd("election.nominate", r.room, map[string]any{"election_id": el.ID})
@@ -230,7 +231,7 @@ func TestElectionTiesAndAbstain(t *testing.T) {
 	})
 	t.Run("three tied rounds", func(t *testing.T) {
 		r := newElRoom(t, 2)
-		r.e.Pick.Store(func(n int) int { return 0 })
+		r.e.Pick.Store(func(n int) (int, error) { return 0, nil })
 		el := r.ownerLeaves()
 		r.ps[0].MustCmd("election.nominate", r.room, map[string]any{"election_id": el.ID})
 		r.ps[1].MustCmd("election.nominate", r.room, map[string]any{"election_id": el.ID})
@@ -254,7 +255,7 @@ func TestElectionTiesAndAbstain(t *testing.T) {
 	})
 	t.Run("all abstain → random among candidates", func(t *testing.T) {
 		r := newElRoom(t, 3)
-		r.e.Pick.Store(func(n int) int { return n - 1 })
+		r.e.Pick.Store(func(n int) (int, error) { return n - 1, nil })
 		el := r.ownerLeaves()
 		r.ps[0].MustCmd("election.nominate", r.room, map[string]any{"election_id": el.ID})
 		r.ps[1].MustCmd("election.nominate", r.room, map[string]any{"election_id": el.ID})
@@ -566,5 +567,245 @@ func TestPresenceRefreshesRoomLists(t *testing.T) {
 	}
 	if code := a.Do("GET", "/api/room", nil, &list); code != 0 || len(list.Rooms) != 1 || list.Rooms[0].OnlineCount != 1 {
 		t.Fatalf("room list after grace: %d %+v", code, list)
+	}
+}
+
+func TestElectionPickerFailure(t *testing.T) {
+	cases := []struct {
+		name string
+		pick func(int) (int, error)
+	}{
+		{name: "random source error", pick: func(int) (int, error) { return 0, errors.New("random source unavailable") }},
+		{name: "negative index", pick: func(int) (int, error) { return -1, nil }},
+		{name: "index past candidates", pick: func(count int) (int, error) { return count, nil }},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			electionRoom := newElRoom(t, 2)
+			electionRoom.e.Pick.Store(testCase.pick)
+			election := electionRoom.ownerLeaves()
+			electionRoom.advance(time.Minute)
+			if owner := electionRoom.ownerID(); owner != nil {
+				t.Fatalf("failed selection assigned owner: %s", *owner)
+			}
+			var phase string
+			if err := electionRoom.e.DB().QueryRow("SELECT phase FROM elections WHERE id = ?", election.ID).Scan(&phase); err != nil {
+				t.Fatal(err)
+			}
+			if phase != model.PhaseNomination || !electionRoom.e.Hub.Ready() {
+				t.Fatalf("failed selection changed election or stopped hub: phase=%s", phase)
+			}
+			electionRoom.e.Pick.Store(func(int) (int, error) { return 0, nil })
+			electionRoom.e.Hub.CheckRoom(t.Context(), electionRoom.room)
+			electionRoom.waitOwner(electionRoom.cs[0])
+		})
+	}
+}
+
+func TestDisconnectSnapshotChanges(t *testing.T) {
+	for _, name := range []string{"other page stays online", "completed batch", "active batch", "last owner page", "last member page"} {
+		t.Run(name, func(t *testing.T) {
+			env := testsrv.Start(t, nil)
+			owner, guest := env.NewClient(), env.NewClient()
+			connect := func(userID string) *websocket.Conn {
+				conn, err := env.Hub.Connect(t.Context(), userID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return conn
+			}
+			dispatch := func(conn *websocket.Conn, command, roomID string, payload any) {
+				body, err := json.Marshal(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				data, err := json.Marshal(dto.Envelope{V: 1, Type: command, RoomID: roomID, RequestID: command, Payload: body})
+				if err != nil {
+					t.Fatal(err)
+				}
+				env.Hub.Dispatch(t.Context(), conn, data)
+			}
+			drain := func(conn *websocket.Conn) []dto.Envelope {
+				var events []dto.Envelope
+				for {
+					select {
+					case data := <-conn.Out():
+						var event dto.Envelope
+						if err := json.Unmarshal(data, &event); err != nil {
+							t.Fatal(err)
+						}
+						if event.Type == websocket.EvtCommandError {
+							t.Fatalf("command failed: %s", data)
+						}
+						events = append(events, event)
+					default:
+						return events
+					}
+				}
+			}
+			ownerConn := connect(owner.UserID)
+			dispatch(ownerConn, websocket.CmdRoomCreate, "", struct{}{})
+			var created websocket.RoomCreatedPayload
+			for _, event := range drain(ownerConn) {
+				if event.Type == websocket.EvtCommandAck {
+					if err := json.Unmarshal(event.Payload, &created); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if created.RoomID == "" {
+				t.Fatal("room creation returned no room")
+			}
+			inviteURL, err := env.Hub.CreateInvite(t.Context(), owner.UserID, created.RoomID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			guestConn := connect(guest.UserID)
+			dispatch(guestConn, websocket.CmdRoomJoin, created.RoomID, websocket.JoinPayload{InviteSecret: testsrv.Secret(inviteURL), DeviceID: "guest-device"})
+			closingConn, observingConn := ownerConn, guestConn
+			if name == "last member page" {
+				closingConn, observingConn = guestConn, ownerConn
+			} else if name != "last owner page" {
+				closingConn = connect(owner.UserID)
+				dispatch(closingConn, websocket.CmdRoomResume, created.RoomID, struct{}{})
+			}
+			if name == "active batch" || name == "completed batch" {
+				batch, _, err := env.Hub.CreateBatch(t.Context(), owner.UserID, created.RoomID,
+					dto.BatchRequest{ConnectionID: closingConn.ID, SubmissionID: "upload"},
+					func() ([]dto.UploadItem, error) {
+						return []dto.UploadItem{{UploadID: "item", ClientMessageID: "message", Name: "file.txt", SizeBytes: 1, Status: dto.ItemPending}}, nil
+					})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if name == "completed batch" {
+					if err := env.Hub.CompleteBatch(t.Context(), owner.UserID, created.RoomID, batch.BatchID); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			drain(ownerConn)
+			drain(guestConn)
+			drain(closingConn)
+			env.Hub.Disconnect(closingConn)
+			snapshots := []dto.RoomSnapshot{}
+			for _, event := range drain(observingConn) {
+				if event.Type == websocket.EvtRoomSnapshot {
+					var snapshot dto.RoomSnapshot
+					if err := json.Unmarshal(event.Payload, &snapshot); err != nil {
+						t.Fatal(err)
+					}
+					snapshots = append(snapshots, snapshot)
+				}
+			}
+			wantSnapshot := name == "active batch" || name == "last owner page" || name == "last member page"
+			if !wantSnapshot {
+				if len(snapshots) != 0 {
+					t.Fatalf("unchanged room broadcast %d snapshots", len(snapshots))
+				}
+			} else {
+				if len(snapshots) != 1 {
+					t.Fatalf("changed room broadcast %d snapshots", len(snapshots))
+				}
+				snapshot := snapshots[0]
+				if snapshot.OwnerOnline != (name != "last owner page") || len(snapshot.UploadingUserIDs) != 0 {
+					t.Fatalf("incorrect owner/upload state: %+v", snapshot)
+				}
+				for _, member := range snapshot.Members {
+					if member.UserID == closingConn.UserID && name != "active batch" && (member.OfflineSince == nil || !member.Online) {
+						t.Fatalf("disconnected member must have offline time and remain in grace: %+v", member)
+					}
+				}
+			}
+			env.Hub.Disconnect(closingConn)
+			if events := drain(observingConn); len(events) != 0 {
+				t.Fatalf("repeated disconnect emitted events: %+v", events)
+			}
+		})
+	}
+}
+
+func TestMembershipNotices(t *testing.T) {
+	e := testsrv.Start(t, nil)
+	a, b, c := e.NewClient(), e.NewClient(), e.NewClient()
+	pa := a.Dial()
+	var created map[string]any
+	json.Unmarshal(pa.MustCmd("room.create", "", map[string]any{}), &created)
+	room, _ := created["room_id"].(string)
+	if _, ok := created["invite_url"]; ok || e.Count(`SELECT COUNT(*) FROM invitations WHERE room_id = ?`, room) != 0 {
+		t.Fatalf("room.create issued an invitation: %v", created)
+	}
+	pb, pc := b.Dial(), c.Dial()
+	pb.MustJoin(room, a.Invite(room), "ua-b")
+	pc.MustJoin(room, a.Invite(room), "ua-c")
+	pb.MustCmd("room.leave", room, map[string]any{})
+	pa.MustCmd("member.kick", room, map[string]any{"user_id": c.UserID})
+
+	var hist dto.HistoryPage
+	a.Do("GET", "/api/room/"+room+"/message?after_seq=0", nil, &hist)
+	want := []string{
+		a.Nick + " 邀请 " + b.Nick + " 加入了会话",
+		a.Nick + " 邀请 " + c.Nick + " 加入了会话",
+		b.Nick + " 离开了会话",
+		a.Nick + " 将 " + c.Nick + " 移出了会话",
+	}
+	var got []string
+	for _, m := range hist.Messages {
+		if m.Kind == model.KindSystem {
+			got = append(got, m.Text)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("notices %q, want %q", got, want)
+	}
+	pa.WaitAfter(0, "message.created", room) // owner saw them live
+}
+
+func TestDeleteAttachment(t *testing.T) {
+	e := testsrv.Start(t, nil)
+	a, b, c := e.NewClient(), e.NewClient(), e.NewClient()
+	pa := a.Dial()
+	room, inv := pa.CreateRoom()
+	pb, pc := b.Dial(), c.Dial()
+	pb.MustJoin(room, inv, "ua-b")
+	pc.MustJoin(room, a.Invite(room), "ua-c")
+	byB := pb.Upload(room, "b-file", "b.txt", []byte("bbbb")).Message
+	byC := pc.Upload(room, "c-file", "c.txt", []byte("cc")).Message
+
+	del := func(p *testsrv.Page, m *dto.ChatMessage) (dto.ChatMessage, *apperr.APIError) {
+		raw, err := p.Cmd("attachment.delete", room, map[string]any{"attachment_id": m.Attachment.ID})
+		var v websocket.MessagePayload
+		json.Unmarshal(raw, &v)
+		return v.Message, err
+	}
+	if _, err := del(pc, byB); err == nil || err.Code != apperr.ApiErrCodeForbidden {
+		t.Fatalf("other member delete: %v", err)
+	}
+	mark := pc.Mark()
+	got, err := del(pb, byB) // uploader
+	if err != nil || got.ID != byB.ID || got.Seq != byB.Seq || got.Kind != model.KindSystem || got.Attachment != nil ||
+		got.Text != b.Nick+" 删除了文件 b.txt" {
+		t.Fatalf("uploader delete: %v %+v", err, got)
+	}
+	ev := pc.WaitAfter(mark, websocket.EvtMessageUpdated, room)
+	var upd websocket.MessagePayload
+	json.Unmarshal(ev.Payload, &upd)
+	if upd.Message.ID != byB.ID {
+		t.Fatalf("message.updated: %+v", upd.Message)
+	}
+	if code, _ := testsrv.Decode(b.Raw("GET", byB.Attachment.DownloadPath, nil, nil), nil); code != int(apperr.ApiErrCodeNotFound) {
+		t.Fatalf("download after delete: code %d", code)
+	}
+	if _, err := del(pb, byB); err == nil || err.Code != apperr.ApiErrCodeNotFound {
+		t.Fatalf("second delete: %v", err)
+	}
+	if _, err := del(pa, byC); err != nil { // owner
+		t.Fatalf("owner delete: %v", err)
+	}
+	if n := e.Count(`SELECT used_bytes FROM rooms WHERE id = ?`, room); n != 0 {
+		t.Fatalf("used_bytes = %d after deleting everything", n)
+	}
+	if n := e.Count(`SELECT COUNT(*) FROM attachments WHERE room_id = ?`, room); n != 0 {
+		t.Fatalf("%d attachment rows left", n)
 	}
 }

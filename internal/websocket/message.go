@@ -30,6 +30,7 @@ const (
 	CmdOwnerTransfer    = "owner.transfer"
 	CmdElectionNominate = "election.nominate"
 	CmdElectionVote     = "election.vote"
+	CmdAttachmentDelete = "attachment.delete"
 )
 
 // Server events.
@@ -38,6 +39,7 @@ const (
 	EvtCommandAck      = "command.ack"      // command-specific payload
 	EvtCommandError    = "command.error"    // apperr.APIError
 	EvtMessageCreated  = "message.created"  // MessagePayload (text/image/file/system)
+	EvtMessageUpdated  = "message.updated"  // MessagePayload, same id and seq
 	EvtRoomSnapshot    = "room.snapshot"    // dto.RoomSnapshot, personalized per user
 	EvtMemberRemoved   = "member.removed"   // MemberRemovedPayload, to the removed user's pages
 	EvtRoomDestroyed   = "room.destroyed"   // RoomDestroyedPayload
@@ -72,6 +74,10 @@ type UserPayload struct {
 	UserID string `json:"user_id"`
 }
 
+type AttachmentPayload struct {
+	AttachmentID string `json:"attachment_id"`
+}
+
 type NominatePayload struct {
 	ElectionID string `json:"election_id"`
 }
@@ -92,8 +98,7 @@ type ReadyPayload struct {
 
 // RoomCreatedPayload acks room.create.
 type RoomCreatedPayload struct {
-	RoomID    string `json:"room_id"`
-	InviteURL string `json:"invite_url"`
+	RoomID string `json:"room_id"`
 }
 
 // MessagePayload is message.created and the message.send ack.

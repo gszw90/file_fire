@@ -31,7 +31,12 @@ func (h *AttachmentHandler) serve(c *gin.Context, preview bool) {
 		return
 	}
 	writer := &idleWriter{ResponseWriter: c.Writer, rc: http.NewResponseController(c.Writer)}
-	download, err := h.svc.OpenAttachment(c.Request.Context(), middleware.UserOf(c).UserID, req.RoomID, req.AttachmentID, preview)
+	user, err := middleware.UserOf(c)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	download, err := h.svc.OpenAttachment(c.Request.Context(), user.UserID, req.RoomID, req.AttachmentID, preview)
 	if err != nil {
 		fail(c, err)
 		return
