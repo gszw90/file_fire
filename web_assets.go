@@ -10,10 +10,6 @@ import (
 //go:embed all:web/dist
 var webDist embed.FS
 
-func frontendFS() fs.FS {
-	sub, err := fs.Sub(webDist, "web/dist")
-	if err != nil {
-		panic(err)
-	}
-	return sub
+func frontendFS() (fs.FS, error) {
+	return fs.Sub(webDist, "web/dist")
 }

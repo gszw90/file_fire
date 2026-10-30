@@ -70,7 +70,11 @@ func (a *App) Run(ctx context.Context) error {
 	if cfg.TLSCertFile != "" {
 		scheme = "https"
 	}
-	local := scheme + "://" + net.JoinHostPort("localhost", fmt.Sprint(ln.Addr().(*net.TCPAddr).Port))
+	_, port, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		return fmt.Errorf("parse listening address: %w", err)
+	}
+	local := scheme + "://" + net.JoinHostPort("localhost", port)
 	lan := cfg.PublicOrigin()
 	if lan == local {
 		lan = "unavailable"

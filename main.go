@@ -39,8 +39,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	web, err := frontendFS()
+	if err != nil {
+		return fmt.Errorf("load frontend: %w", err)
+	}
 	// Exclusive data dir → migrations → recovery; only then listen.
-	app, cleanup, err := gen.NewApp(cfg, websocket.Options{}, frontendFS())
+	app, cleanup, err := gen.NewApp(cfg, websocket.Options{}, web)
 	if err != nil {
 		return err
 	}

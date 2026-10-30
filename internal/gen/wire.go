@@ -3,6 +3,7 @@
 package gen
 
 import (
+	"errors"
 	"io/fs"
 
 	"file_fire/internal/app"
@@ -19,7 +20,7 @@ import (
 // → repositories → websocket hub (startup recovery) → services → router.
 // cleanup stops the App, then closes the hub, database and data directory.
 func NewApp(cfg config.Config, opt websocket.Options, web fs.FS) (*app.App, func(), error) {
-	panic(wire.Build(
+	wire.Build(
 		provideFiles,
 		provideDB,
 		repo.ProviderSet,
@@ -27,5 +28,6 @@ func NewApp(cfg config.Config, opt websocket.Options, web fs.FS) (*app.App, func
 		service.ProviderSet,
 		route.NewRouter,
 		app.ProviderSet,
-	))
+	)
+	return nil, nil, errors.New("Wire injector must be generated before use")
 }
