@@ -279,6 +279,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               }
               break;
             case "message.created":
+            case "message.updated":
               if (id) {
                 dispatch({
                   type: "message.created",

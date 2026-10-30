@@ -1,9 +1,11 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { useToast } from "./Toast";
 import { formatBytes, splitHighlight, senderNickname } from "../text";
 import { useStore } from "../store";
 import ImagePreview from "./ImagePreview";
 import Icon from "./Icon";
+import ConfirmDialog from "./ConfirmDialog";
+import { asError } from "../api";
 import type { ChatMessage } from "../types";
 export default function Message({
   message,
@@ -14,7 +16,8 @@ export default function Message({
 }) {
   const body = useRef<HTMLParagraphElement>(null);
   const toast = useToast();
-  const { state } = useStore();
+  const { state, command } = useStore();
+  const [confirming, setConfirming] = useState(false);
   const nickname = senderNickname(message.sender, state.me, state.views[message.room_id]?.snapshot.members);
   async function copy() {
     try {
@@ -39,6 +42,18 @@ export default function Message({
     );
   const attachment = message.attachment;
   const mine = !!message.sender && message.sender.user_id === state.me?.user_id;
+  const canDelete =
+    mine || state.views[message.room_id]?.snapshot.owner_id === state.me?.user_id;
+  async function remove() {
+    setConfirming(false);
+    try {
+      await command("attachment.delete", message.room_id, {
+        attachment_id: attachment!.id,
+      });
+    } catch (e) {
+      toast.show(asError(e).message);
+    }
+  }
   return (
     <article
       className={`message${mine ? " mine" : ""}${highlight ? " highlight" : ""}`}
@@ -89,6 +104,20 @@ export default function Message({
                 <Icon name="down" />
                 下载
               </a>
+              {canDelete && (
+                <button className="download" onClick={() => setConfirming(true)}>
+                  删除
+                </button>
+              )}
+              <ConfirmDialog
+                open={confirming}
+                title="删除文件"
+                message={`删除 ${attachment.name} 后所有成员都无法再下载`}
+                confirmLabel="删除"
+                danger
+                onCancel={() => setConfirming(false)}
+                onConfirm={() => void remove()}
+              />
             </div>
           )
         )}
