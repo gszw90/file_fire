@@ -1,0 +1,58 @@
+# File Fire
+
+File Fire 是一个局域网临时文件分享工具。用浏览器创建会话，通过邀请链接或二维码让同一局域网内的设备加入，即可收发文件、分享图片和实时聊天，无需注册。服务端使用 Go 和 SQLite，前端使用 React，构建后的网页随服务端二进制分发。
+
+## 从源码启动
+
+需要 Go 1.26 或更新版本，以及 Node.js 24 和 npm。在仓库根目录运行：
+
+```sh
+npm --prefix web ci
+npm --prefix web run build
+go build -o bin/file-fire .
+cp -n default.config.yaml config.yaml
+./bin/file-fire -config config.yaml
+```
+
+先构建前端，Go 构建时会将 `web/dist` 嵌入二进制。已有 `config.yaml` 时，复制命令会保留现有配置。
+
+## 在局域网中使用
+
+1. 在运行服务的设备上打开 [http://localhost:8080](http://localhost:8080)，创建一个会话。
+2. 在会话中打开「邀请」，将链接或二维码发给同一局域网内的其他设备。启动日志中的 `lan` 字段会显示局域网访问地址。
+3. 对方打开邀请后即可加入会话、发送文字或上传文件。每份邀请限一名新成员成功加入。加入后可查看该会话的历史消息和附件。
+
+## 配置
+
+[default.config.yaml](default.config.yaml) 列出了完整配置项。修改 `config.yaml` 后重启服务生效。
+
+| 配置项 | 默认值 | 用途 |
+| --- | --- | --- |
+| `port` | `8080` | HTTP 服务端口 |
+| `data_dir` | `./data` | SQLite 数据库和上传文件的存储目录，路径相对于配置文件 |
+| `max_file_bytes` | `1000000000`（1 GB） | 单文件大小上限 |
+| `max_room_bytes` | `20000000000`（20 GB） | 单会话文件总大小上限 |
+| `tls_cert_file`、`tls_key_file` | 空 | 同时设置证书和私钥后启用 HTTPS |
+
+## 测试
+
+完成上面的前端构建后，在仓库根目录运行 Go 和前端测试：
+
+```sh
+go test ./...
+npm --prefix web test
+```
+
+运行 Playwright 端到端测试时，先启动服务，再在另一个终端运行：
+
+```sh
+cd web
+npx playwright install chromium
+npm run e2e
+```
+
+测试默认访问 `http://localhost:8080`。使用其他地址或端口时，通过 `E2E_BASE_URL` 指定服务地址。
+
+## 许可证
+
+[MIT](LICENSE)
