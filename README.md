@@ -4,17 +4,21 @@ File Fire 是一个局域网临时文件分享工具。用浏览器创建会话�
 
 ## 从源码启动
 
-需要 Go 1.26 或更新版本，以及 Node.js 24 和 npm。在仓库根目录运行：
+需要 Go 1.26 或更新版本、Node.js 24、npm 和 GNU Make。在仓库根目录安装前端依赖并启动服务：
 
 ```sh
 npm --prefix web ci
-npm --prefix web run build
-go build -o bin/file-fire .
-cp -n default.config.yaml config.yaml
-./bin/file-fire -config config.yaml
+make server-run
 ```
 
-先构建前端，Go 构建时会将 `web/dist` 嵌入二进制。已有 `config.yaml` 时，复制命令会保留现有配置。
+| 命令 | 用途 |
+| --- | --- |
+| `make web-run` | 启动 Vite 开发服务（`http://localhost:5173`），API 和 WebSocket 转发到默认 `8080` 端口的 Go 服务 |
+| `make web-build` | 构建前端到 `web/dist` |
+| `make server-run` | 构建前端并启动 Go 服务，有 `config.yaml` 时使用它，否则使用 `default.config.yaml`，也可用 `CONFIG=路径` 指定配置 |
+| `make server-build` | 构建前端并将它嵌入 Go 二进制，默认输出到 `./bin`，也可用 `OUT_DIR=路径` 指定目录 |
+
+例如，`make server-build OUT_DIR=./release` 会把二进制输出到 `./release`。直接运行 `make` 等同于 `make server-build`。
 
 ## 在局域网中使用
 
