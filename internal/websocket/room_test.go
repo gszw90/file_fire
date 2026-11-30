@@ -656,7 +656,7 @@ func TestDisconnectSnapshotChanges(t *testing.T) {
 			if created.RoomID == "" {
 				t.Fatal("room creation returned no room")
 			}
-			inviteURL, err := env.Hub.CreateInvite(t.Context(), owner.UserID, created.RoomID)
+			inviteURL, err := env.Hub.CreateInvite(t.Context(), owner.UserID, created.RoomID, "")
 			if err != nil {
 				t.Fatal(err)
 			}

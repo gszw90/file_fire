@@ -36,7 +36,7 @@ func (h *RoomHandler) CreateInvite(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	url, err := h.svc.CreateInvite(c.Request.Context(), user.UserID, req.RoomID)
+	url, err := h.svc.CreateInvite(c.Request.Context(), user.UserID, req.RoomID, c.GetHeader("Origin"))
 	if err != nil {
 		fail(c, err)
 		return

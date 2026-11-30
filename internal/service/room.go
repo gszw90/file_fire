@@ -39,6 +39,6 @@ func (s *RoomService) ListRooms(ctx context.Context, userID string) ([]dto.RoomS
 
 // CreateInvite generates a new independent one-time invitation (members only).
 // The plaintext secret is returned once and never stored.
-func (s *RoomService) CreateInvite(ctx context.Context, userID, roomID string) (string, error) {
-	return s.hub.CreateInvite(ctx, userID, roomID)
+func (s *RoomService) CreateInvite(ctx context.Context, userID, roomID, origin string) (string, error) {
+	return s.hub.CreateInvite(ctx, userID, roomID, origin)
 }

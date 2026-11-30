@@ -30,6 +30,39 @@ test("contract UI: anonymous home, keyboard create, one request per invite dialo
   ).toHaveValue(/secret-2/);
   expect(h.invites).toBe(2);
 });
+test("invite copy works without Clipboard API and gives feedback inside the dialog", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined });
+  });
+  await mockContract(page);
+  await room(page);
+  await page.getByRole("button", { name: "邀请", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "邀请加入会话" });
+  const copy = dialog.getByRole("button", { name: "复制链接" });
+  const link = dialog.getByRole("textbox", { name: "邀请链接" });
+  await copy.click();
+  await expect(dialog.getByRole("status")).toHaveText("邀请链接已复制");
+  const expected = await link.inputValue();
+
+  await page.evaluate(() => {
+    document.execCommand = () => false;
+  });
+  await copy.click();
+  await expect(dialog.getByRole("status")).toHaveText("复制失败，请手动复制");
+  await expect(link).toBeFocused();
+  expect(
+    await link.evaluate((el: HTMLInputElement) =>
+      el.value.slice(el.selectionStart ?? 0, el.selectionEnd ?? 0),
+    ),
+  ).toBe(expected);
+
+  await dialog.getByRole("button", { name: "关闭邀请" }).click();
+  const composer = page.getByLabel("消息", { exact: true });
+  await composer.press("Control+v");
+  await expect(composer).toHaveValue(expected);
+});
 test("contract UI: plain text, IME, length and clipboard failure", async ({
   page,
 }) => {

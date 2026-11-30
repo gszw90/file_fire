@@ -31,6 +31,7 @@ func (h *IdentityHandler) Ensure(c *gin.Context) {
 		return
 	}
 	if newCred != "" {
+		secure := c.Request.TLS != nil || (h.cfg.SecureCookies() && c.GetHeader("Origin") == h.cfg.PublicOrigin())
 		http.SetCookie(c.Writer, &http.Cookie{
 			Name:     middleware.CookieName,
 			Value:    newCred,
@@ -38,7 +39,7 @@ func (h *IdentityHandler) Ensure(c *gin.Context) {
 			MaxAge:   int((365 * 24 * time.Hour).Seconds()),
 			HttpOnly: true,
 			SameSite: http.SameSiteLaxMode,
-			Secure:   h.cfg.SecureCookies(),
+			Secure:   secure,
 		})
 	}
 	ok(c, u)

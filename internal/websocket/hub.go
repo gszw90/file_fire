@@ -537,7 +537,7 @@ func (hub *Hub) WithMember(ctx context.Context, roomID, userID string, fn func(r
 
 // newInvite stores a fresh one-time invitation and returns its URL; the
 // plaintext secret leaves only in that URL and is never stored.
-func (hub *Hub) newInvite(ctx context.Context, tx *gorm.DB, roomID, userID string) (string, error) {
+func (hub *Hub) newInvite(ctx context.Context, tx *gorm.DB, roomID, userID, origin string) (string, error) {
 	secret := model.NewSecret()
 	if err := hub.repo.Invitation.CreateWithTx(ctx, tx, &model.Invitation{
 		Base: model.Base{
@@ -550,14 +550,14 @@ func (hub *Hub) newInvite(ctx context.Context, tx *gorm.DB, roomID, userID strin
 	}); err != nil {
 		return "", err
 	}
-	return hub.cfg.InviteURL(roomID, secret), nil
+	return hub.cfg.InviteURL(origin, roomID, secret), nil
 }
 
 // CreateInvite issues another independent invitation (members only); used by
 // POST /api/room/:id/invite.
-func (hub *Hub) CreateInvite(ctx context.Context, userID, roomID string) (url string, err error) {
+func (hub *Hub) CreateInvite(ctx context.Context, userID, roomID, origin string) (url string, err error) {
 	err = hub.WithMember(ctx, roomID, userID, func(*Room) error {
-		url, err = hub.newInvite(ctx, hub.repo.Invitation.GetDB(ctx), roomID, userID)
+		url, err = hub.newInvite(ctx, hub.repo.Invitation.GetDB(ctx), roomID, userID, origin)
 		return err
 	})
 	return url, err

@@ -75,11 +75,7 @@ func (a *App) Run(ctx context.Context) error {
 		return fmt.Errorf("parse listening address: %w", err)
 	}
 	local := scheme + "://" + net.JoinHostPort("localhost", port)
-	lan := cfg.PublicOrigin()
-	if lan == local {
-		lan = "unavailable"
-	}
-	slog.Info("listening", "addr", cfg.ListenAddr, "local", local, "lan", lan)
+	slog.Info("listening", "addr", cfg.ListenAddr, "local", local, "share", cfg.PublicOrigin())
 	errChan := make(chan error, 1)
 	go func() {
 		if cfg.TLSCertFile != "" {

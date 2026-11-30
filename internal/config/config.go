@@ -9,11 +9,13 @@ import (
 	"io"
 	"math"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -24,7 +26,7 @@ type Config struct {
 	Port                int
 	ListenAddr          string
 	AllowedOrigins      []string
-	PublicURL           string // Derived LAN URL for invite links; not a YAML option.
+	PublicURL           string // Public URL or derived LAN address.
 	DataDir             string // absolute
 	MaxFileBytes        int64
 	MaxRoomBytes        int64
@@ -34,6 +36,7 @@ type Config struct {
 	EmptyRetention      time.Duration
 	TLSCertFile         string
 	TLSKeyFile          string
+	publicURLConfigured bool
 }
 
 // Default returns the documented defaults with DataDir relative to dir.
@@ -56,6 +59,7 @@ func Default(dir string) Config {
 
 type rawConfig struct {
 	Port                *strictInt `yaml:"port"`
+	PublicURL           *string    `yaml:"public_url"`
 	DataDir             *string    `yaml:"data_dir"`
 	MaxFileBytes        *strictInt `yaml:"max_file_bytes"`
 	MaxRoomBytes        *strictInt `yaml:"max_room_bytes"`
@@ -149,6 +153,13 @@ func Parse(data []byte, dir string) (Config, error) {
 		}
 	}
 	cfg.setAddresses(localIPs())
+	if raw.PublicURL != nil {
+		cfg.PublicURL, err = parsePublicURL(*raw.PublicURL)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.publicURLConfigured = true
+	}
 	return cfg, cfg.validate()
 }
 
@@ -194,6 +205,34 @@ func (c Config) validate() error {
 	return nil
 }
 
+func parsePublicURL(value string) (string, error) {
+	invalid := errors.New("config: public_url must be an HTTP(S) origin without credentials, path, query or fragment")
+	u, err := url.Parse(value)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || (u.Path != "" && u.EscapedPath() != "/") || strings.ContainsAny(value, "?#") {
+		return "", invalid
+	}
+	host := strings.ToLower(u.Hostname())
+	if strings.HasPrefix(u.Host, "[") {
+		addr, err := netip.ParseAddr(host)
+		if err != nil || !addr.Is6() || addr.Zone() != "" {
+			return "", invalid
+		}
+		host = "[" + addr.String() + "]"
+	} else if strings.Contains(host, ":") {
+		return "", invalid
+	}
+	if port := u.Port(); port != "" {
+		number, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || number == 0 {
+			return "", invalid
+		}
+		if !(u.Scheme == "http" && number == 80 || u.Scheme == "https" && number == 443) {
+			host += ":" + strconv.FormatUint(number, 10)
+		}
+	}
+	return u.Scheme + "://" + host, nil
+}
+
 // PublicOrigin is the exact Origin header value browsers send for PublicURL.
 func (c Config) PublicOrigin() string {
 	u, _ := url.Parse(c.PublicURL)
@@ -201,8 +240,15 @@ func (c Config) PublicOrigin() string {
 }
 
 // InviteURL is the page link that redeems a one-time invitation secret.
-func (c Config) InviteURL(roomID, secret string) string {
-	return c.PublicOrigin() + "/r/" + roomID + "#invite=" + secret
+func (c Config) InviteURL(origin, roomID, secret string) string {
+	base := c.PublicOrigin()
+	if !c.publicURLConfigured && c.AllowsOrigin(origin) {
+		u, err := url.Parse(origin)
+		if err == nil && u.Hostname() != "localhost" && !net.ParseIP(u.Hostname()).IsLoopback() {
+			base = origin
+		}
+	}
+	return base + "/r/" + roomID + "#invite=" + secret
 }
 
 // SecureCookies reports whether cookies must carry the Secure attribute.

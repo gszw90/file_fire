@@ -2,7 +2,6 @@ import Icon from "./Icon";
 import { useEffect, useId, useRef, useState } from "react";
 import qrcode from "qrcode-generator";
 import { asError, createInvite } from "../api";
-import { useToast } from "./Toast";
 export default function InviteDialog({
   roomId,
   onClose,
@@ -13,11 +12,11 @@ export default function InviteDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const [url, setUrl] = useState("");
   const [error, setError] = useState("");
+  const [copyStatus, setCopyStatus] = useState("");
   const [tab, setTab] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const request = useRef<Promise<{ url: string }> | null>(null);
   const title = useId();
-  const toast = useToast();
   useEffect(() => {
     dialog.current?.showModal();
     let alive = true;
@@ -44,13 +43,24 @@ export default function InviteDialog({
       encodeURIComponent(code.createSvgTag({ scalable: true, margin: 4 }));
   }
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(url);
-      toast.show("邀请链接已复制");
-    } catch {
-      input.current?.select();
-      toast.show("复制失败，请手动复制");
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(url);
+        setCopyStatus("邀请链接已复制");
+        return;
+      } catch {
+        // Try copying the selected link if clipboard access is denied.
+      }
     }
+    input.current?.focus();
+    input.current?.select();
+    let copied = false;
+    try {
+      copied = document.execCommand("copy");
+    } catch {
+      // Keep the link selected for manual copy.
+    }
+    setCopyStatus(copied ? "邀请链接已复制" : "复制失败，请手动复制");
   }
   return (
     <dialog ref={dialog} aria-labelledby={title} onCancel={onClose}>
@@ -106,6 +116,7 @@ export default function InviteDialog({
             <button className="primary full" onClick={() => void copy()}>
               复制链接
             </button>
+            <p role="status">{copyStatus}</p>
           </>
         ) : (
           <div className="qr">

@@ -56,7 +56,7 @@ func NewRouter(hub *websocket.Hub, svc *service.Services, web fs.FS) http.Handle
 	// Fallbacks run without group middleware, so API errors set no-store here.
 	var static http.Handler
 	if web != nil {
-		static = middleware.LocalPages(handler.NewStaticHandler(web), cfg)
+		static = handler.NewStaticHandler(web)
 	}
 	r.NoRoute(func(c *gin.Context) {
 		switch {
