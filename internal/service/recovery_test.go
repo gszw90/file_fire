@@ -28,8 +28,12 @@ func TestRestart(t *testing.T) {
 	m, _ := pa.Send(busy, "keep", "survives restart")
 	att := pa.Upload(busy, "file", "f.bin", []byte("content")).Message.Attachment
 	// Empty room: everyone left; remember its empty_since.
+	wantEmptyAt := model.TS(e.Clock.Now())
 	pa.MustCmd("room.leave", empty, map[string]any{})
 	emptyAt := e.EmptySince(empty)
+	if emptyAt != wantEmptyAt {
+		t.Fatalf("empty_since after leave: got %q, want %q", emptyAt, wantEmptyAt)
+	}
 	// Election running with a nomination.
 	pa.MustCmd("room.leave", electing, map[string]any{})
 	snap := pb.Snapshot(electing)
@@ -78,8 +82,8 @@ func TestRestart(t *testing.T) {
 	if n := e.Count(`SELECT used_bytes FROM rooms WHERE id = ?`, busy); n != len("content") {
 		t.Fatalf("used_bytes not reconciled: %d", n)
 	}
-	if e.EmptySince(empty) != emptyAt {
-		t.Fatal("empty_since must keep its original time")
+	if got := e.EmptySince(empty); got != emptyAt {
+		t.Fatalf("empty_since after restart: got %q, want %q", got, emptyAt)
 	}
 	// Temp and orphan files are gone, referenced files remain.
 	if ents, _ := os.ReadDir(filepath.Join(e.Cfg.DataDir, "rooms", busy, ".tmp")); len(ents) != 0 {

@@ -208,10 +208,10 @@ func (room *Room) leave(ctx context.Context, cmd Cmd) error {
 	if err != nil {
 		return err
 	}
+	room.markEmptyIfNoneOnlineLocked(ctx, now)
 	h.ack(cmd, room.id, struct{}{})
 	room.removeMemberConnsLocked(userID, h.encode(EvtMemberRemoved, room.id, MemberRemovedPayload{Reason: "left"}))
 	room.broadcast(h.encode(EvtMessageCreated, room.id, MessagePayload{Message: notice}))
-	room.markEmptyIfNoneOnlineLocked(ctx, now)
 	room.advanceElectionLocked(ctx)
 	room.broadcastSnapshot(ctx)
 	h.roomsChanged(userID)
