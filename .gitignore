@@ -28,3 +28,5 @@ web/test-results-*/
 
 # runtime data (default data_dir)
 .data/
+.aws
+.codex
