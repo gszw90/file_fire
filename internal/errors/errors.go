@@ -195,9 +195,9 @@ func (e *wrappedErr) As(target any) bool {
 func (e *wrappedErr) Unwrap() error { return e.cause }
 
 // File maps a file system failure: a full disk is not retryable.
-func File(err error) *APIError {
+func File(err error) error {
 	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
-		return Err(ApiErrCodeDiskFull, "服务器磁盘已满")
+		return &wrappedErr{api: Err(ApiErrCodeDiskFull, "服务器磁盘已满"), cause: err}
 	}
-	return Err(ApiErrCodeStorageUnavailable, "存储暂时不可用")
+	return Storage(err)
 }

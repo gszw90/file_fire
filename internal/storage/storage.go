@@ -11,7 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"syscall"
+	"runtime"
 
 	"file_fire/internal/model"
 )
@@ -35,12 +35,11 @@ func Open(dir string) (*Files, error) {
 	if err := os.Chmod(dir, dirPerm); err != nil {
 		return nil, fmt.Errorf("data_dir: %w", err)
 	}
-	// A held flock (not mere file existence) proves another live process.
 	lock, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_RDWR|os.O_CREATE, filePerm)
 	if err != nil {
 		return nil, fmt.Errorf("data_dir not writable: %w", err)
 	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := tryLockFile(lock); err != nil {
 		lock.Close()
 		return nil, fmt.Errorf("data_dir %s is in use by another process: %w", dir, err)
 	}
@@ -103,7 +102,7 @@ func (d *Files) Close() {
 		d.Rooms.Close()
 	}
 	if d.lock != nil {
-		d.lock.Close() // releases the flock
+		closeLockFile(d.lock)
 	}
 }
 
@@ -122,10 +121,14 @@ func (d *Files) CreateTemp(roomID string) (*os.File, string, error) {
 	return f, name, err
 }
 
-// Publish renames a fully synced temp file into place and syncs the directory.
+// Publish renames a fully synced temp file into place.
 func (d *Files) Publish(tmpName, roomID, attachmentID string) error {
 	if err := d.Rooms.Rename(tmpName, AttachmentPath(roomID, attachmentID)); err != nil {
 		return err
+	}
+	// Windows 不支持同步目录句柄。
+	if runtime.GOOS == "windows" {
+		return nil
 	}
 	dir, err := d.Rooms.Open(roomID)
 	if err != nil {

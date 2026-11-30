@@ -1,11 +1,46 @@
 package storage
 
 import (
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 )
+
+func TestPublishAttachment(t *testing.T) {
+	d, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	f, name, err := d.CreateTemp("room")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const content = "shared attachment"
+	if _, err := f.WriteString(content); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := SyncAndClose(f); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Publish(name, "room", "attachment"); err != nil {
+		t.Fatal(err)
+	}
+	f, err = d.OpenAttachment("room", "attachment")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	got, err := io.ReadAll(f)
+	if err != nil || string(got) != content {
+		t.Fatalf("attachment contents %q, error %v", got, err)
+	}
+}
 
 func TestStorageExclusiveDataDir(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data")
@@ -16,14 +51,22 @@ func TestStorageExclusiveDataDir(t *testing.T) {
 	if len(d.DeviceKey) != 32 {
 		t.Fatalf("device key len %d", len(d.DeviceKey))
 	}
-	for p, want := range map[string]os.FileMode{dir: 0o700, filepath.Join(dir, "device.key"): 0o600} {
-		fi, err := os.Stat(p)
-		if err != nil || fi.Mode().Perm() != want {
-			t.Fatalf("%s perm %v want %v (%v)", p, fi.Mode().Perm(), want, err)
+	if runtime.GOOS != "windows" {
+		for p, want := range map[string]os.FileMode{dir: 0o700, filepath.Join(dir, "device.key"): 0o600} {
+			fi, err := os.Stat(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := fi.Mode().Perm(); got != want {
+				t.Fatalf("%s perm %v want %v", p, got, want)
+			}
 		}
 	}
-	if _, err := Open(dir); err == nil {
+	if second, err := Open(dir); err == nil {
+		second.Close()
 		t.Fatal("second owner of the data dir must fail")
+	} else if !strings.Contains(err.Error(), "is in use by another process") {
+		t.Fatalf("expected data dir lock contention, got %v", err)
 	}
 	key := d.DeviceKey
 	d.Close()

@@ -101,21 +101,21 @@ type ItemUpload struct {
 // Finish ends the stream (ferr: receive failure). Membership and cancellation
 // are rechecked under the room lock: the body was read without it. commit
 // reports existing if an earlier attempt already published the item.
-func (upload *ItemUpload) Finish(ctx context.Context, ferr *apperr.APIError, path string, commit func() (msg dto.ChatMessage, existing bool, err error)) (dto.UploadItem, error) {
+func (upload *ItemUpload) Finish(ctx context.Context, ferr error, path string, commit func() (msg dto.ChatMessage, existing bool, err error)) (dto.UploadItem, error) {
 	h, rt, it, a := upload.h, upload.rt, upload.it, upload.a
 	defer rt.writers.Done()
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	finish := func(e *apperr.APIError) (dto.UploadItem, error) {
+	finish := func(err error) (dto.UploadItem, error) {
 		a.release(rt)
 		if a.canceled && a.cause != nil {
-			e = a.cause
+			err = a.cause
 		}
 		if it.att == a {
 			it.att = nil
-			it.Status, it.Error = dto.ItemFailed, e
+			it.Status, it.Error = dto.ItemFailed, apperr.AsAPIError(err)
 		}
-		return it.UploadItem, e
+		return it.UploadItem, err
 	}
 	if ferr != nil {
 		return finish(ferr)
@@ -127,12 +127,12 @@ func (upload *ItemUpload) Finish(ctx context.Context, ferr *apperr.APIError, pat
 	}
 	if _, err := rt.requireMember(ctx, upload.UserID); err != nil {
 		h.Discard(path)
-		return finish(apperr.AsAPIError(err))
+		return finish(err)
 	}
 	msg, existing, err := commit()
 	if err != nil {
 		h.Discard(path)
-		return finish(apperr.AsAPIError(err))
+		return finish(err)
 	}
 	a.release(rt)
 	it.att = nil

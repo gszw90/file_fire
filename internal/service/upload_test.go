@@ -2,11 +2,11 @@ package service_test
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"file_fire/internal/config"
 	"file_fire/internal/dto"
 	apperr "file_fire/internal/errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -122,9 +122,11 @@ func TestUpload(t *testing.T) {
 	if used != len(f1)+len(f2)+3 {
 		t.Fatalf("used_bytes %d", used)
 	}
-	path := filepath.Join(e.Cfg.DataDir, "rooms", u.room, it1.Message.Attachment.ID)
-	if got, _ := os.ReadFile(path); sha256.Sum256(got) != sha256.Sum256(f1) {
-		t.Fatal("stored file differs from the original")
+	resp := u.b.Raw("GET", it1.Message.Attachment.DownloadPath, nil, nil)
+	got, readErr := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if readErr != nil || resp.StatusCode != http.StatusOK || !bytes.Equal(got, f1) {
+		t.Fatalf("peer download: HTTP %d, %q, error %v", resp.StatusCode, got, readErr)
 	}
 
 	// Complete releases the lock; a new batch can reuse keys: succeeded items

@@ -151,7 +151,7 @@ func (s *UploadService) ReceiveItem(ctx context.Context, up *websocket.ItemUploa
 
 // receiveFile writes exactly size bytes to a temp file, syncs it, detects a
 // safe image and renames it to its final random path.
-func (s *UploadService) receiveFile(roomID, attID string, body io.Reader, size int64) (media string, previewable bool, apiErr *apperr.APIError) {
+func (s *UploadService) receiveFile(roomID, attID string, body io.Reader, size int64) (media string, previewable bool, receiveErr error) {
 	file, tmp, err := s.files.CreateTemp(roomID)
 	if err != nil {
 		return "", false, apperr.File(err)
