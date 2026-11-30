@@ -39,7 +39,7 @@ make server-run
 | 配置项 | 默认值 | 用途 |
 | --- | --- | --- |
 | `port` | `8080` | HTTP 服务端口 |
-| `data_dir` | `./data` | SQLite 数据库和上传文件的存储目录，路径相对于配置文件 |
+| `data_dir` | `./.data` | SQLite 数据库和上传文件的存储目录，路径相对于配置文件 |
 | `max_file_bytes` | `1000000000`（1 GB） | 单文件大小上限 |
 | `max_room_bytes` | `20000000000`（20 GB） | 单会话文件总大小上限 |
 | `tls_cert_file`、`tls_key_file` | 空 | 同时设置证书和私钥后启用 HTTPS |

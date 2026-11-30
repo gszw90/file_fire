@@ -45,7 +45,7 @@ func Default(dir string) Config {
 		Port:                8080,
 		ListenAddr:          ":8080",
 		PublicURL:           "http://localhost:8080",
-		DataDir:             filepath.Join(dir, "data"),
+		DataDir:             filepath.Join(dir, ".data"),
 		MaxFileBytes:        1_000_000_000,
 		MaxRoomBytes:        20_000_000_000,
 		MemberGracePeriod:   60 * time.Second,

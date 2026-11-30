@@ -4,7 +4,7 @@ port: 8080
 # Set the external origin for public deployments.
 # public_url: "https://share.example.com"
 # Relative paths resolve against this file's directory.
-data_dir: "./data"
+data_dir: "./.data"
 # Decimal bytes: 1 GB = 1,000,000,000 bytes.
 max_file_bytes: 1000000000
 max_room_bytes: 20000000000

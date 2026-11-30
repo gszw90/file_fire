@@ -14,7 +14,7 @@ func TestConfigDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.MaxFileBytes != 1_000_000_000 || c.MaxRoomBytes != 20_000_000_000 || c.MemberGracePeriod != 60*time.Second ||
-		c.SweepRoomInterval != 10*time.Second || c.OwnerOfflineTimeout != 30*time.Minute || c.EmptyRetention != 7*24*time.Hour || c.DataDir != "/etc/ff/data" || c.ListenAddr != ":8080" {
+		c.SweepRoomInterval != 10*time.Second || c.OwnerOfflineTimeout != 30*time.Minute || c.EmptyRetention != 7*24*time.Hour || c.DataDir != "/etc/ff/.data" || c.ListenAddr != ":8080" {
 		t.Fatalf("defaults: %+v", c)
 	}
 	// The shipped default file parses to the same values.
